@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="tr" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Ganimet</title>
+<link rel="icon" href="/icon.svg">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..125,400..800&display=swap">
+<link rel="stylesheet" href="/style.css">
+<script>document.documentElement.dataset.theme = localStorage.theme || "dark"</script>
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header class="bar">
+  <a class="logo" href="/"><img src="/icon.svg" alt="" width="30" height="30">Ganimet</a>
+  <label class="search">
+    <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="m13.2 13.2 4 4"/></svg>
+    <input id="q" type="search" placeholder="Bütün mağazalarda oyun ara" aria-label="Oyun ara" autocomplete="off" spellcheck="false">
+    <kbd>/</kbd>
+  </label>
+  <div class="tools">
+    <div class="seg" role="group" aria-label="Para birimi">
+      <button data-cur="USD">USD</button><button data-cur="TRY">TL</button>
+    </div>
+    <button class="icon" id="theme" aria-label="Açık veya koyu tema" title="Tema">
+      <svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="6.5"/><path d="M10 3.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg>
+    </button>
+    <button class="ghost account" id="account">Steam’i bağla</button>
+    <button class="refresh" id="refresh"><i></i><span>Yenile</span></button>
+  </div>
+</header>
+
+<main>
+  <section id="stage" class="stage" aria-label="Şu an bedava" hidden></section>
+
+  <nav class="tabs" id="tabs" aria-label="Listeler">
+    <button data-view="hepsi">Tüm fırsatlar <b></b></button>
+    <button data-view="bedava">Bedava <b></b></button>
+    <button data-view="istek">İstek listem <b></b></button>
+    <button data-view="yakinda">Yakında bedava <b></b></button>
+    <button data-view="favori">Favorilerim <b></b></button>
+  </nav>
+
+  <div class="layout">
+    <aside id="filters" aria-label="Filtreler">
+      <fieldset>
+        <legend>Mağaza</legend>
+        <div id="stores" class="stores"></div>
+      </fieldset>
+      <fieldset>
+        <legend>En az indirim</legend>
+        <div class="chips" data-filter="pct">
+          <button data-v="">Hepsi</button><button data-v="50">%50</button><button data-v="75">%75</button><button data-v="90">%90</button>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>En çok fiyat</legend>
+        <div class="chips" data-filter="max">
+          <button data-v="">Hepsi</button><button data-v="2"></button><button data-v="5"></button><button data-v="10"></button><button data-v="20"></button>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Oyuncu puanı</legend>
+        <div class="chips" data-filter="rating">
+          <button data-v="">Hepsi</button><button data-v="70">%70+</button><button data-v="80">%80+</button><button data-v="90">%90+</button>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Tür</legend>
+        <div class="chips" id="genres" data-filter="genre"></div>
+      </fieldset>
+      <label class="check"><input type="checkbox" id="dlc"> Ek paketleri ve oyun içi hediyeleri de göster</label>
+      <label class="check" id="ownedBox" hidden><input type="checkbox" id="hideowned"> Sahip olduğum oyunları gizle</label>
+      <button id="clear" class="link" hidden>Filtreleri temizle</button>
+    </aside>
+
+    <section class="results">
+      <div class="head">
+        <p id="count" aria-live="polite"></p>
+        <button id="openFilters" class="ghost">Filtreler</button>
+        <label>Sırala
+          <select id="sort">
+            <option value="onerilen">Önerilen</option>
+            <option value="indirim">En yüksek indirim</option>
+            <option value="ucuz">En ucuz</option>
+            <option value="puan">En yüksek puan</option>
+            <option value="populer">En çok oynanan</option>
+            <option value="yeni">En yeni</option>
+          </select>
+        </label>
+      </div>
+      <div id="grid" class="grid"></div>
+      <div id="empty" class="empty" hidden></div>
+      <div id="live" hidden><h2></h2><div class="grid"></div></div>
+      <div id="more"></div>
+    </section>
+  </div>
+</main>
+
+<dialog id="detail" aria-labelledby="dTitle"></dialog>
+<dialog id="acc" aria-labelledby="aTitle"></dialog>
+</body>
+</html>

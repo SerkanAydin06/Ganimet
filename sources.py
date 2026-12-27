@@ -1,0 +1,353 @@
+"""Mağaza kaynakları. Her fonksiyon ortak biçimde teklif (offer) listesi döndürür.
+
+Bütün fiyatlar USD: Steam ve GOG Türkiye'ye USD satıyor, CheapShark ABD fiyatı veriyor.
+"""
+import html
+import json
+import re
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+
+UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Ganimet/1.0"
+
+STEAM_PARTS = 5           # dilim sayısı
+STEAM_SLICE = 20          # dilim başına sayfa, sayfa başına 100 oyun
+GOG_MAX_PAGES = 80
+CHEAPSHARK_PAGES = {"25": 18}   # Epic'ten daha çok al
+CHEAPSHARK_DEFAULT_PAGES = 3
+# Steam (1) ve GOG (7) doğrudan kendi kaynağından geliyor.
+CHEAPSHARK_STORES = {
+    "25": "Epic Games", "13": "Ubisoft", "15": "Fanatical", "3": "Green Man Gaming",
+    "2": "GamersGate", "23": "GameBillet", "27": "Gamesplanet", "30": "IndieGala",
+    "21": "WinGameStore", "32": "AllYouPlay", "35": "DreamGame",
+}
+
+STEAM_GENRES = {
+    19: "Aksiyon", 21: "Macera", 122: "RYO", 9: "Strateji", 599: "Simülasyon",
+    699: "Yarış", 701: "Spor", 492: "Bağımsız", 1667: "Korku", 1664: "Bulmaca",
+    3859: "Çok oyunculu", 1774: "Nişancı", 1663: "Nişancı", 1662: "Hayatta kalma",
+    1695: "Açık dünya", 1625: "Platform",
+}
+GOG_GENRES = {
+    "Action": "Aksiyon", "Adventure": "Macera", "Role-playing": "RYO", "JRPG": "RYO",
+    "Strategy": "Strateji", "Simulation": "Simülasyon", "Racing": "Yarış", "Sports": "Spor",
+    "Horror": "Korku", "Puzzle": "Bulmaca", "Shooter": "Nişancı", "Survival": "Hayatta kalma",
+    "Open World": "Açık dünya", "Platformer": "Platform",
+}
+
+
+def fetch(url, retries=2):
+    for attempt in range(retries + 1):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": UA})
+            with urllib.request.urlopen(req, timeout=25) as r:
+                return json.loads(r.read().decode("utf-8", "replace"))
+        except urllib.error.HTTPError as e:
+            if attempt == retries or e.code not in (429, 500, 502, 503, 504):
+                raise
+            wait = e.headers.get("Retry-After", "")
+            time.sleep(min(int(wait), 30) if wait.isdigit() else 4 * (attempt + 1))
+        except (OSError, ValueError):
+            if attempt == retries:
+                raise
+            time.sleep(2 * (attempt + 1))
+
+
+def skipped(what, error):
+    print(f"Atlandı: {what}: {error}", file=sys.stderr)
+
+
+def offer(title, store, price, base, url, **extra):
+    pct = round((1 - price / base) * 100) if base else (100 if price == 0 else 0)
+    o = {
+        "title": html.unescape(title).strip(), "store": store, "price": price, "base": base,
+        "pct": pct, "url": url, "kind": "game", "img": "", "hero": "", "appid": None,
+        "rating": None, "reviews": 0, "year": None, "genres": [], "end": None,
+        "endExact": False, "start": None, "desc": "", "official": True, "region": "TR",
+    }
+    o.update(extra)
+    return o
+
+
+# ---------------------------------------------------------------- Steam
+
+def _steam_rows(markup, games_only=True):
+    out = []
+    for row in markup.split("<a href=")[1:]:
+        app = re.search(r'data-ds-itemkey="App_(\d+)"', row)
+        title = re.search(r'class="title">(.*?)</span>', row, re.S)
+        final = re.search(r'data-price-final="(\d+)"', row)
+        if not (app and title and final):
+            continue
+        price = int(final.group(1)) / 100
+        pct = re.search(r'data-discount="(\d+)"', row)
+        pct = int(pct.group(1)) if pct else 0
+        orig = re.search(r'discount_original_price">([^<]+)<', row)
+        orig = re.sub(r"[^\d.]", "", orig.group(1)) if orig else ""
+        base = float(orig) if orig else price
+        img = re.search(r'<img src="([^"]+)"', row)
+        rev = re.search(r"(\d+)% of the ([\d,]+) user reviews", row)
+        rel = re.search(r'search_released[^>]*>\s*([^<]*?)\s*<', row)
+        year = re.search(r"\b(19|20)\d\d\b", rel.group(1)) if rel else None
+        tags = re.search(r'data-ds-tagids="\[([\d,]*)\]"', row)
+        genres = []
+        for t in (tags.group(1).split(",") if tags and tags.group(1) else []):
+            g = STEAM_GENRES.get(int(t))
+            if g and g not in genres:
+                genres.append(g)
+        appid = int(app.group(1))
+        o = offer(title.group(1), "Steam", price, base,
+                  f"https://store.steampowered.com/app/{appid}/",
+                  appid=appid, img=html.unescape(img.group(1)) if img else "",
+                  rating=int(rev.group(1)) if rev else None,
+                  reviews=int(rev.group(2).replace(",", "")) if rev else 0,
+                  year=int(year.group(0)) if year else None, genres=genres,
+                  kind="game" if games_only else "dlc")
+        o["pct"] = pct
+        out.append(o)
+    return out
+
+
+def _steam_search(params, retries=2):
+    q = {"query": "", "infinite": 1, "cc": "TR", "l": "english", "specials": 1, **params}
+    return fetch("https://store.steampowered.com/search/results/?" + urllib.parse.urlencode(q), retries)
+
+
+def steam_deals(part):
+    """Popülerlik sırasındaki listenin bir dilimi. Steam ~28 sayfadan sonra 429 verdiği için bölünüyor."""
+    def page(i):
+        time.sleep(0.5)
+        return _steam_rows(_steam_search({"start": i * 100, "count": 100, "category1": 998}, 0)["results_html"])
+
+    first = part * STEAM_SLICE
+    with ThreadPoolExecutor(2) as ex:
+        rows = [o for r in ex.map(page, range(first, first + STEAM_SLICE)) for o in r]
+    return [o for o in rows if o["pct"] > 0]
+
+
+def steam_free():
+    games = _steam_rows(_steam_search({"start": 0, "count": 100, "maxprice": "free", "category1": 998})["results_html"])
+    ids = {o["appid"] for o in games}
+    every = _steam_rows(_steam_search({"start": 0, "count": 100, "maxprice": "free"})["results_html"], False)
+    return [o for o in games + [e for e in every if e["appid"] not in ids] if o["price"] == 0 and o["pct"] == 100]
+
+
+def steam_assets(appids):
+    """appid -> {img, hero}; yeni oyunların görselleri yalnızca bu servisten bulunuyor."""
+    appids = list(appids)
+    chunks = [appids[i:i + 100] for i in range(0, len(appids), 100)]
+
+    def one(ids):
+        q = {"ids": [{"appid": i} for i in ids],
+             "context": {"language": "english", "country_code": "TR"},
+             "data_request": {"include_assets": True}}
+        try:
+            r = fetch("https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json="
+                      + urllib.parse.quote(json.dumps(q)))
+        except Exception as e:
+            skipped("Steam görselleri", e)
+            return {}
+        found = {}
+        for it in r.get("response", {}).get("store_items", []):
+            a = it.get("assets") or {}
+            fmt = a.get("asset_url_format")
+            if not fmt:
+                continue
+            link = lambda f: "https://shared.fastly.steamstatic.com/store_item_assets/" + fmt.replace("${FILENAME}", f) if f else ""
+            found[str(it.get("appid"))] = {
+                "img": link(a.get("header")),
+                "hero": link(a.get("library_hero") or a.get("main_capsule")),
+            }
+        return found
+
+    out = {}
+    with ThreadPoolExecutor(3) as ex:
+        for part in ex.map(one, chunks):
+            out.update(part)
+    return out
+
+
+# ---------------------------------------------------------------- GOG
+
+def _gog_url(params):
+    q = {"limit": 100, "productType": "in:game,pack", "countryCode": "TR",
+         "currencyCode": "USD", "locale": "en-US", **params}
+    return "https://catalog.gog.com/v1/catalog?" + urllib.parse.urlencode(q)
+
+
+def _gog_products(products):
+    out = []
+    for p in products:
+        pr = p.get("price") or {}
+        try:
+            price = float(pr["finalMoney"]["amount"])
+            base = float(pr["baseMoney"]["amount"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        cover = re.sub(r"\.(png|jpg|webp)$", "", p.get("coverHorizontal") or "")
+        genres = []
+        for g in p.get("genres") or []:
+            n = GOG_GENRES.get(g["name"])
+            if n and n not in genres:
+                genres.append(n)
+        rel = (p.get("releaseDate") or "")[:4]
+        out.append(offer(p["title"], "GOG", price, base, p["storeLink"],
+                         img=cover + "_product_card_v2_mobile_slider_639.jpg" if cover else "",
+                         hero=p.get("galaxyBackgroundImage") or "",
+                         rating=(p.get("reviewsRating") or 0) * 2 or None,
+                         reviews=p.get("reviewsCount") or 0,
+                         year=int(rel) if rel.isdigit() else None, genres=genres))
+    return out
+
+
+def gog_deals():
+    params = {"order": "desc:trending", "discounted": "eq:true"}
+    first = fetch(_gog_url({**params, "page": 1}))
+
+    def page(i):
+        try:
+            return _gog_products(fetch(_gog_url({**params, "page": i}))["products"])
+        except Exception as e:
+            skipped(f"GOG sayfa {i}", e)
+            return []
+
+    out = _gog_products(first["products"])
+    with ThreadPoolExecutor(4) as ex:
+        for rows in ex.map(page, range(2, min(first["pages"], GOG_MAX_PAGES) + 1)):
+            out += rows
+    return [o for o in out if o["pct"] > 0]
+
+
+# ---------------------------------------------------------------- CheapShark
+
+def _cheapshark(deals):
+    out = []
+    for d in deals:
+        store = CHEAPSHARK_STORES.get(d["storeID"])
+        if not store:
+            continue
+        rel = d.get("releaseDate") or 0
+        out.append(offer(d["title"], store, float(d["salePrice"]), float(d["normalPrice"]),
+                         "https://www.cheapshark.com/redirect?dealID=" + d["dealID"],
+                         img=d.get("thumb") or "",
+                         appid=int(d["steamAppID"]) if d.get("steamAppID") else None,
+                         rating=int(d.get("steamRatingPercent") or 0) or None,
+                         reviews=int(d.get("steamRatingCount") or 0),
+                         year=datetime.fromtimestamp(rel, timezone.utc).year if rel > 0 else None,
+                         official=False, region="US"))
+    return out
+
+
+def cheapshark_deals(sid):
+    out = []
+    for page in range(CHEAPSHARK_PAGES.get(sid, CHEAPSHARK_DEFAULT_PAGES)):
+        try:
+            rows = fetch(f"https://www.cheapshark.com/api/1.0/deals?storeID={sid}&onSale=1&pageSize=60&pageNumber={page}", 0)
+        except Exception as e:
+            if not out:
+                raise
+            skipped(f"CheapShark {CHEAPSHARK_STORES[sid]} sayfa {page} ve sonrası", e)
+            break
+        out += _cheapshark(rows)
+        if len(rows) < 60:
+            break
+        time.sleep(1)
+    return [o for o in out if o["pct"] > 0]
+
+
+# ---------------------------------------------------------------- Bedava kaynakları
+
+def epic_free():
+    data = fetch("https://store-site-backend-static.ak.epicgames.com/freeGamesPromotions?locale=tr&country=TR&allowCountries=TR")
+    out = []
+    now = datetime.now(timezone.utc).isoformat()
+    for e in data["data"]["Catalog"]["searchStore"]["elements"]:
+        promos = e.get("promotions") or {}
+        windows = [w for key in ("promotionalOffers", "upcomingPromotionalOffers")
+                   for block in promos.get(key) or [] for w in block["promotionalOffers"]
+                   if w["discountSetting"]["discountPercentage"] == 0]
+        windows = [w for w in windows if not w["endDate"] or w["endDate"] > now]
+        if not windows:
+            continue
+        w = min(windows, key=lambda x: x["startDate"])
+        imgs = {i["type"]: i["url"] for i in e.get("keyImages") or []}
+        wide = imgs.get("OfferImageWide") or imgs.get("DieselStoreFrontWide") or imgs.get("Thumbnail") or ""
+        maps = (e.get("catalogNs") or {}).get("mappings") or e.get("offerMappings") or []
+        slug = maps[0]["pageSlug"] if maps else e.get("productSlug") or ""
+        slug = slug.replace("/home", "")
+        url = "https://store.epicgames.com/tr/"
+        url += f"p/{slug}" if re.fullmatch(r"[\w-]+", slug) else "free-games"
+        out.append(offer(e["title"], "Epic Games", 0.0, 0.0, url,
+                         img=wide + "?w=640&resize=1" if wide else "", hero=wide, desc=e.get("description") or "",
+                         start=w["startDate"], end=w["endDate"], endExact=True, pct=100))
+    return out
+
+
+def gamerpower_free():
+    names = [("Epic Games Store", "Epic Games"), ("Steam", "Steam"), ("GOG", "GOG"), ("Itch.io", "itch.io")]
+    out = []
+    for g in fetch("https://www.gamerpower.com/api/giveaways"):
+        plats = g["platforms"]
+        if "PC" not in plats:
+            continue
+        m = re.search(r"\(([^()]*)\)\s*(?:Key\s*)?Giveaway\s*$", g["title"], re.I)
+        store = next((n for p, n in names if p in plats), None)
+        if not store:
+            low = m.group(1).lower() if m else ""
+            store = "IndieGala" if "indiegala" in low else "Diğer"
+        title = re.sub(r"\s*(\([^()]*\))?\s*(Key\s*)?Giveaway\s*$", "", g["title"], flags=re.I)
+        worth = re.sub(r"[^\d.]", "", g.get("worth") or "")
+        end = g.get("end_date")
+        out.append(offer(title, store, 0.0, float(worth) if worth else 0.0, g["open_giveaway_url"],
+                         img=g.get("image") or "", hero=g.get("image") or "", desc=html.unescape(g.get("description") or ""),
+                         kind="game" if g["type"] in ("Game", "Early Access")
+                         and not re.search(r"\b(playtest|beta|demo)\b", title, re.I) else "dlc",
+                         end=end.replace(" ", "T") if end and end != "N/A" else None,
+                         pct=100, official=False))
+    return out
+
+
+# ---------------------------------------------------------------- Canlı arama ve kur
+
+def live_search(term):
+    """İndirimde olsun olmasın bütün mağazalarda arar."""
+    def steam():
+        q = urllib.parse.urlencode({"term": term, "l": "english", "cc": "TR"})
+        out = []
+        for i in fetch("https://store.steampowered.com/api/storesearch/?" + q, 0).get("items", []):
+            p = i.get("price") or {"initial": 0, "final": 0}
+            o = offer(i["name"], "Steam", p["final"] / 100, p["initial"] / 100,
+                      f"https://store.steampowered.com/app/{int(i['id'])}/", appid=int(i["id"]), img=i.get("tiny_image") or "")
+            if not p["initial"]:
+                o["pct"] = 0    # hep ücretsiz oyun; kampanya değil
+            out.append(o)
+        return out
+
+    def gog():
+        out = _gog_products(fetch(_gog_url({"limit": 20, "query": "like:" + term, "order": "desc:score"}), 0)["products"])
+        for o in out:
+            if not o["base"]:
+                o["pct"] = 0
+        return out
+
+    def others():
+        return _cheapshark(fetch("https://www.cheapshark.com/api/1.0/deals?" + urllib.parse.urlencode({"title": term, "pageSize": 60}), 0))
+
+    def safe(fn):
+        try:
+            return fn(), None
+        except Exception as e:
+            return [], f"{fn.__name__}: {e}"
+
+    with ThreadPoolExecutor(3) as ex:
+        parts = list(ex.map(safe, (steam, gog, others)))
+    return [o for rows, _ in parts for o in rows], [err for _, err in parts if err]
+
+
+def usd_try():
+    return float(fetch("https://open.er-api.com/v6/latest/USD")["rates"]["TRY"])

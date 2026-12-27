@@ -1,0 +1,333 @@
+const $ = (s, el = document) => el.querySelector(s), $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const link = u => /^https:\/\//.test(u) ? esc(u) : "#";
+const nf = new Intl.NumberFormat("tr-TR");
+const HEART = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16.5S3.5 12.7 3.5 8.2A3.6 3.6 0 0 1 10 6a3.6 3.6 0 0 1 6.5 2.2c0 4.500-6.500 8.300-6.500 8.300z"/></svg>';
+
+const PAGE = 48;
+const state = { view: "hepsi", stores: new Set(), pct: "", max: "", rating: "", genre: "", dlc: false, hideowned: false, sort: "onerilen", q: "" };
+let favs = JSON.parse(localStorage.favs || "{}");       // id -> oyun adı
+let cur = localStorage.cur || "USD", rate = null, status = null, lastUpdate = null;
+let offset = 0, total = 0, loading = false, ticket = 0, stage = [], open = null;
+const known = new Map();
+
+const api = async (path, opt) => {
+  const r = await fetch(path, opt);
+  if (!r.ok) throw new Error(`Sunucu ${r.status} döndürdü`);
+  return r.json();
+};
+const money = usd => cur === "TRY" && rate
+  ? "≈" + nf.format(Math.round(usd * rate)) + " TL"
+  : "$" + usd.toFixed(2);
+
+function left(o) {
+  if (!o?.end) return "";
+  if (!o.endExact) return "Son gün " + new Date(o.end).toLocaleDateString("tr-TR", { day: "numeric", month: "long" });
+  const s = Math.max(0, (new Date(o.end) - Date.now()) / 1000 | 0), d = s / 86400 | 0, p = n => String(n).padStart(2, "0");
+  return (d ? d + " gün " : "") + `${p(s / 3600 % 24 | 0)}:${p(s / 60 % 60 | 0)}:${p(s % 60)}`;
+}
+const startText = o => new Date(o.start).toLocaleString("tr-TR", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
+const ratingHtml = g => g.rating && g.reviews
+  ? `<span class="${g.rating >= 80 ? "good" : g.rating >= 60 ? "mid" : "bad"}">%${g.rating} olumlu</span>` : "";
+const tag = (g, cls = "") => g.soon ? `<span class="tag ${cls}">Yakında</span>`
+  : g.free ? `<span class="tag free ${cls}">Bedava</span>`
+  : g.pct > 0 ? `<span class="tag ${cls}">%${g.pct}</span>` : "";
+const picture = (g, src, cls = "") => src || g.thumb
+  ? `<img src="${link(src || g.thumb)}" data-alt="${link(g.thumb)}" data-name="${esc(g.title)}" alt="" loading="lazy" class="${cls}">`
+  : `<div class="noimg">${esc(g.title)}</div>`;
+const heart = g => `<button class="heart" data-fav="${g.id}" aria-pressed="${g.id in favs}" aria-label="${esc(g.title)}: favori">${HEART}</button>`;
+
+// Görsel açılmazsa önce küçük kapağı, o da yoksa oyunun adını göster.
+document.addEventListener("error", e => {
+  const i = e.target;
+  if (i.tagName !== "IMG" || !i.dataset.name) return;
+  if (i.dataset.alt.startsWith("http") && i.src !== i.dataset.alt) { i.src = i.dataset.alt; i.dataset.alt = ""; }
+  else i.replaceWith(Object.assign(document.createElement("div"), { className: "noimg", textContent: i.dataset.name }));
+}, true);
+
+function card(g) {
+  known.set(g.id, g);
+  const shops = g.offers.map(o => o.store);
+  const where = shops[0] + (shops.length > 1 ? ` +${shops.length - 1} mağaza` : "");
+  const worth = g.base || g.worth;
+  const price = g.soon ? `<span>${startText(g.offers[0])}</span>`
+    : g.free ? (worth ? `<s>${money(worth)}</s>` : "")
+    : !g.price ? "<strong>Ücretsiz oyun</strong>"
+    : `<strong>${money(g.price)}</strong>${g.pct > 0 ? `<s>${money(g.base)}</s>` : ""}`;
+  return `<article class="card"><div class="art">${picture(g, g.img)}${g.owned ? '<span class="mine">Kütüphanende</span>' : g.wish && state.view !== "istek" ? '<span class="mine">İstek listende</span>' : ""}</div>${heart(g)}
+    <h3><button data-open="${g.id}">${esc(g.title)}</button></h3>
+    <p class="meta">${[ratingHtml(g), esc(where)].filter(Boolean).join(" · ")}</p>
+    <div class="price">${tag(g)}${price}</div></article>`;
+}
+
+// ---------------------------------------------------------------- liste
+function params(extra) {
+  const p = new URLSearchParams({ view: state.view, sort: state.sort, limit: PAGE, ...extra });
+  if (state.view === "favori") { p.set("view", "ids"); p.set("ids", Object.keys(favs).join(",")); p.set("dlc", "1"); }
+  for (const k of ["pct", "max", "rating", "genre", "q"]) if (state[k]) p.set(k, state[k]);
+  if (state.stores.size) p.set("stores", [...state.stores].join("|"));
+  if (state.dlc) p.set("dlc", "1");
+  if (state.hideowned) p.set("hideowned", "1");
+  return p;
+}
+
+async function load(reset = true) {
+  if (!reset && (loading || offset >= total)) return;
+  const mine = reset ? ++ticket : ticket;
+  loading = true;
+  if (reset) {
+    offset = 0;
+    $("#live").hidden = true;
+    if (!$("#grid").children.length) $("#grid").innerHTML = '<div class="skeleton"></div>'.repeat(12);
+  }
+  try {
+    const r = await api("/api/games?" + params({ offset }));
+    if (mine !== ticket) return;
+    total = r.total;
+    const markup = r.games.map(card).join("");
+    if (reset) $("#grid").innerHTML = markup; else $("#grid").insertAdjacentHTML("beforeend", markup);
+    offset += r.games.length;
+    if (reset) { drawStores(r.stores); drawCount(); drawEmpty(r); }
+    loading = false;
+    if (reset && state.q.length > 1) live(mine);
+    if (offset < total && $("#more").getBoundingClientRect().top < innerHeight + 900) load(false);
+  } catch (e) {
+    if (mine !== ticket) return;
+    if (reset) $("#grid").innerHTML = "";
+    message("Uygulamaya ulaşılamıyor", "Ganimet kapanmış olabilir. baslat.bat ile yeniden aç.");
+  } finally {
+    if (mine === ticket) loading = false;
+  }
+}
+
+function drawCount() {
+  $("#count").innerHTML = `<b>${nf.format(total)}</b> oyun` + (state.q ? `, “${esc(state.q)}” için` : "");
+}
+function message(title, text) {
+  $("#empty").innerHTML = `<h2>${esc(title)}</h2><p>${esc(text)}</p>`;
+  $("#empty").hidden = false;
+}
+function drawEmpty(r) {
+  $("#empty").hidden = true;
+  if (state.view === "favori") {
+    const found = new Set(r.games.map(g => g.id)), gone = Object.entries(favs).filter(([id]) => !found.has(id));
+    if (!Object.keys(favs).length) message("Henüz favorin yok", "Bir oyunun kapağındaki kalbe basınca burada görünür.");
+    else if (gone.length && !filtered()) message("Şu an indirimde olmayanlar", gone.map(([, t]) => t).join(", "));
+    else if (!r.total) message("Bu filtrelere uyan favori yok", "Filtreleri gevşetmeyi dene.");
+  } else if (state.view === "istek" && !r.total && !filtered()) {
+    const a = status?.account;
+    if (!a) {
+      $("#empty").innerHTML = '<h2>İstek listeni buraya getir</h2><p>Steam ile giriş yap. İstek listendeki oyunların bütün mağazalardaki indirimlerini burada gör.</p><p style="margin-top:20px"><a class="cta" href="/auth/steam">Steam ile giriş yap</a></p>';
+      $("#empty").hidden = false;
+    } else if (!a.synced || status.busy.includes("İstek listesi")) message("İstek listen okunuyor", "Birkaç saniye içinde burada olacak.");
+    else if (!a.wishlist) message("İstek listen boş görünüyor", "Listende oyun varsa Steam’de gizli olabilir. Steam’de Profili Düzenle, Gizlilik Ayarları bölümünden Oyun Ayrıntıları’nı Herkese Açık yap, sonra hesap menüsünden yeniden eşitle.");
+    else message("İstek listende indirim yok", `${nf.format(a.wishlist)} oyunu takip ediyoruz. Biri indirime girince bildirim gelir.`);
+  } else if (!r.total) {
+    if (status?.busy.length && !filtered()) message("Mağazalar taranıyor", "İlk tarama bir iki dakika sürer. Oyunlar geldikçe burada görünecek.");
+    else if (state.view === "yakinda") message("Duyurulmuş bir oyun yok", "Epic sıradaki bedava oyunu açıkladığında burada görünür.");
+    else message("Bu aramaya uyan fırsat yok", state.q ? "İndirimde olmayan sonuçlar aşağıda listelenir." : "Filtreleri gevşetmeyi dene.");
+  }
+}
+const filtered = () => !!(state.stores.size || state.pct || state.max || state.rating || state.genre || state.q);
+
+async function live(mine) {
+  const box = $("#live");
+  $("h2", box).textContent = "Bütün mağazalarda aranıyor…";
+  $(".grid", box).innerHTML = "";
+  box.hidden = false;
+  try {
+    const r = await api("/api/search?q=" + encodeURIComponent(state.q));
+    if (mine !== ticket) return;
+    const shown = new Set($$("#grid [data-open]").map(b => b.dataset.open));
+    const rows = r.games.filter(g => !shown.has(g.id));
+    $("h2", box).textContent = rows.length ? "Mağazalardaki diğer sonuçlar" : "Mağazalarda başka sonuç yok";
+    if (r.errors.length) $("h2", box).textContent += " (bazı mağazalar yanıt vermedi)";
+    $(".grid", box).innerHTML = rows.map(card).join("");
+  } catch {
+    if (mine === ticket) $("h2", box).textContent = "Mağaza araması şu an çalışmıyor";
+  }
+}
+
+function drawStores(counts) {
+  for (const s of state.stores) counts[s] ??= 0;
+  $("#stores").innerHTML = Object.entries(counts).sort((a, b) => b[1] - a[1])
+    .map(([s, n]) => `<button data-store="${esc(s)}" aria-pressed="${state.stores.has(s)}">${esc(s)}<span>${nf.format(n)}</span></button>`).join("");
+}
+function drawControls() {
+  $$("[data-view]").forEach(b => b.setAttribute("aria-pressed", b.dataset.view === state.view));
+  $$("[data-cur]").forEach(b => b.setAttribute("aria-pressed", b.dataset.cur === cur));
+  $$("[data-filter]").forEach(box => $$("button", box).forEach(b =>
+    b.setAttribute("aria-pressed", b.dataset.v === state[box.dataset.filter])));
+  $$('[data-filter=max] button').forEach(b => { if (b.dataset.v) b.textContent = money(+b.dataset.v).replace(".00", ""); });
+  $("[data-view=favori] b").textContent = Object.keys(favs).length || "";
+  $("#clear").hidden = !filtered();
+}
+const update = () => { drawControls(); load(); };
+
+// ---------------------------------------------------------------- vitrin
+async function loadStage() {
+  const r = await api("/api/games?view=bedava&limit=60");
+  const rank = g => g.offers.some(o => o.endExact) ? 0 : g.offers.some(o => ["Steam", "Epic Games", "GOG"].includes(o.store) && !o.price) ? 1 : 2;
+  const chosen = stage.find(g => g.on)?.id;
+  stage = r.games.sort((a, b) => rank(a) - rank(b)).slice(0, 8);
+  stage.forEach(g => known.set(g.id, g));
+  if (stage.length) (stage.find(g => g.id === chosen) || stage[0]).on = true;
+  drawStage();
+}
+function drawStage() {
+  const box = $("#stage"), g = stage.find(x => x.on);
+  box.hidden = !g || state.view !== "hepsi" || !!state.q;
+  if (!g) return;
+  const o = g.offers[0], worth = g.base || g.worth, scroll = $(".rail", box)?.scrollTop || 0;
+  box.innerHTML = `<div class="lead">${picture(g, g.hero || g.img)}<div>
+      <span class="tag free big">Bedava</span><span class="shop">${esc(o.store)}</span>
+      <h1>${esc(g.title)}</h1>
+      ${g.desc && g.desc !== g.title ? `<p>${esc(g.desc)}</p>` : ""}
+      <div class="act"><a class="cta free" href="${link(o.url)}" target="_blank" rel="noopener noreferrer">Hesabına ekle</a>
+        <button class="ghost" data-open="${g.id}">Ayrıntılar</button>
+        ${o.end ? `<span class="clock">${o.endExact ? "Bitmesine" : "Kampanya"}<b data-end="${g.id}">${left(o)}</b></span>` : ""}
+        ${worth ? `<span class="clock">Normal fiyatı<b>${money(worth)}</b></span>` : ""}</div></div></div>
+    <div class="rail">${stage.map(x => `<button data-stage="${x.id}" aria-pressed="${!!x.on}">${picture(x, x.img)}
+      <span><b>${esc(x.title)}</b><small>${esc(x.offers[0].store)}</small></span></button>`).join("")}</div>`;
+  $(".rail", box).scrollTop = scroll;
+}
+setInterval(() => $$("[data-end]").forEach(b => { const o = known.get(b.dataset.end)?.offers[0]; if (o) b.textContent = left(o); }), 1000);
+
+// ---------------------------------------------------------------- oyun penceresi
+function detail(id) {
+  const g = known.get(id), d = $("#detail");
+  if (!g) return;
+  open = id;
+  const facts = [ratingHtml(g) && `${ratingHtml(g)} (${nf.format(g.reviews)} inceleme)`, g.year, g.genres.map(esc).join(", ")].filter(Boolean);
+  const row = o => {
+    const free = !o.price && o.pct === 100, when = o.start && new Date(o.start) > Date.now() ? startText(o) + " itibarıyla" : "";
+    const info = [when, !when && o.end && (o.endExact ? "Bitiş " + new Date(o.end).toLocaleString("tr-TR", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }) : left(o)),
+      o.region === "US" && "ABD fiyatı"].filter(Boolean).join(" · ");
+    return `<li><div><b>${esc(o.store)}</b>${info ? `<small>${info}</small>` : ""}</div>
+      ${o.pct > 0 ? `<span class="tag ${free ? "free" : ""}">${free ? "Bedava" : "%" + o.pct}</span>` : "<span></span>"}
+      <div class="price">${free ? (o.base ? `<s>${money(o.base)}</s>` : "") : `${o.pct > 0 ? `<s>${money(o.base)}</s>` : ""}<strong>${o.price ? money(o.price) : "Ücretsiz"}</strong>`}</div>
+      <a class="cta ${free ? "free" : ""}" href="${link(o.url)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(o.store)} sayfasını aç">Mağazaya git</a></li>`;
+  };
+  d.innerHTML = `<div class="dart">${picture(g, g.hero || g.img)}${heart(g)}</div><div class="dbody">
+    <h2 id="dTitle">${esc(g.title)}</h2><div class="facts">${facts.map(f => `<span>${f}</span>`).join("")}</div>
+    ${g.desc && g.desc !== g.title ? `<p class="desc">${esc(g.desc)}</p>` : ""}
+    <ul class="offers">${g.offers.map(row).join("")}</ul>
+    ${g.offers.some(o => o.region === "US") ? '<p class="note">ABD fiyatı yazan mağazalarda Türkiye fiyatı farklı olabilir. Ödemeden önce mağaza sayfasında kontrol et.</p>' : ""}
+    ${cur === "TRY" ? '<p class="note">TL tutarları güncel kurla hesaplanır, vergi ve kart masrafı dahil değildir.</p>' : ""}
+    <p style="margin-top:20px"><button class="ghost" data-close>Kapat</button></p></div>`;
+  if (!d.open) d.showModal();
+  d.scrollTop = 0;
+}
+
+// ---------------------------------------------------------------- durum
+let polling;
+async function poll() {
+  try {
+    status = await api("/api/status");
+    if (rate !== status.rate) { rate = status.rate; drawControls(); }
+    const busy = status.busy.length > 0, errors = Object.keys(status.errors), b = $("#refresh");
+    b.className = "refresh" + (busy ? " busy" : errors.length ? " warn" : "");
+    $("span", b).textContent = busy ? "Taranıyor" : "Yenile";
+    b.title = (status.updated ? "Son tarama " + new Date(status.updated * 1000).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" }) : "")
+      + (errors.length ? `. Yanıt vermeyen kaynak: ${errors.join(", ")}` : "");
+    drawAccount();
+    const n = { istek: status.account ? status.account.deals : "", hepsi: status.total, bedava: status.free, yakinda: status.soon };
+    for (const k in n) $(`[data-view=${k}] b`).textContent = n[k] === "" ? "" : nf.format(n[k]);
+    $("#genres").innerHTML = '<button data-v="">Hepsi</button>' + status.genres.map(x => `<button data-v="${esc(x)}">${esc(x)}</button>`).join("");
+    drawControls();
+    const stamp = status.updated + "|" + (status.account?.synced || "");
+    if (stamp !== lastUpdate) {
+      const first = lastUpdate === null;
+      lastUpdate = stamp;
+      loadStage();
+      if (first || scrollY < 700) load();     // aşağıda gezinirken liste altından kaymasın
+    }
+  } catch { $("#refresh").className = "refresh warn"; $("#refresh span").textContent = "Bağlantı yok"; }
+  clearTimeout(polling);
+  polling = setTimeout(poll, status?.busy.length ? 3000 : 20000);
+}
+
+// ---------------------------------------------------------------- hesap
+function drawAccount() {
+  const a = status.account, b = $("#account");
+  b.innerHTML = a?.name ? `${a.avatar ? `<img src="${link(a.avatar)}" alt="">` : ""}<span>${esc(a.name)}</span>` : "Steam’i bağla";
+  b.setAttribute("aria-label", a?.name ? `Steam hesabı: ${a.name}` : "Steam hesabını bağla");
+  $("#ownedBox").hidden = !a?.owned;
+}
+function accountDialog(note = "") {
+  const a = status?.account, d = $("#acc");
+  const warn = note || a?.problem;
+  d.innerHTML = '<div class="dbody">' + (a?.name ? `
+    <div class="who">${a.avatar ? `<img src="${link(a.avatar)}" alt="">` : ""}<div><h2 id="aTitle">${esc(a.name)}</h2><span class="note">Steam hesabın bağlı</span></div></div>
+    <div class="stats"><div><b>${nf.format(a.wishlist)}</b>istek listende</div><div><b>${nf.format(a.deals)}</b>şu an indirimde</div><div><b>${a.hasKey ? nf.format(a.owned) : "–"}</b>sahip olduğun</div></div>
+    ${warn ? `<p class="mid" role="alert">${esc(warn)}</p>` : ""}
+    <details ${warn || !a.hasKey ? "open" : ""}><summary>Sahip olduğum oyunları da işaretle</summary>
+      <p class="note">Steam kütüphaneyi yalnızca kişisel bir API anahtarıyla gösterir. Anahtarını <a href="https://steamcommunity.com/dev/apikey" target="_blank" rel="noopener noreferrer">Steam’in anahtar sayfasından</a> ücretsiz al. Bu bilgisayarda şifreli saklanır ve yalnızca Steam’e gönderilir.</p>
+      <form id="keyForm"><label for="key">Steam API anahtarı</label><div class="field"><input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="${a.hasKey ? "Kayıtlı. Değiştirmek için yenisini yaz" : "32 karakter"}"><button class="cta">Kaydet</button></div></form>
+      ${a.hasKey ? '<button class="link" data-acc="nokey">Kayıtlı anahtarı sil</button>' : ""}</details>
+    <div class="row"><button class="ghost" data-acc="sync">Yeniden eşitle</button><button class="ghost" data-acc="logout">Hesabın bağlantısını kes</button><button class="ghost" data-close>Kapat</button></div>`
+  : `<h2 id="aTitle">Steam hesabını bağla</h2>
+    <p>İstek listendeki oyunların Steam, Epic, GOG ve diğer mağazalardaki indirimlerini tek yerde gör.</p>
+    <p class="note">Girişi Steam’in kendi sayfasında yaparsın. Şifren Ganimet’e gelmez, yalnızca Steam kimlik numaran gelir.</p>
+    ${warn ? `<p class="mid" role="alert">${esc(warn)}</p>` : ""}
+    <p class="note">Epic ve GOG hesapları şimdilik bağlanamıyor. O mağazalardaki oyunları kalple favorilerine ekleyebilirsin.</p>
+    <div class="row"><a class="cta" href="/auth/steam">Steam ile giriş yap</a><button class="ghost" data-close>Vazgeç</button></div>`) + "</div>";
+  if (!d.open) d.showModal();
+}
+async function accountAction(path, body) {
+  const r = await fetch("/api/account/" + path, { method: "POST", body });
+  const j = await r.json();
+  if (!r.ok) return accountDialog(j.error);
+  $("#acc").close();
+  if (path === "logout") { state.hideowned = $("#hideowned").checked = false; }
+  setTimeout(poll, 300);
+}
+document.addEventListener("submit", e => {
+  if (e.target.id !== "keyForm") return;
+  e.preventDefault();
+  const v = $("#key").value.trim();
+  v ? accountAction("key", v) : accountDialog("Önce anahtarı yapıştır.");
+});
+
+// ---------------------------------------------------------------- olaylar
+document.addEventListener("click", e => {
+  const t = e.target.closest("button");
+  if (e.target.tagName === "DIALOG") return e.target.close();
+  if (!t) return;
+  const d = t.dataset;
+  if (d.fav) {
+    if (d.fav in favs) delete favs[d.fav]; else favs[d.fav] = known.get(d.fav).title;
+    localStorage.favs = JSON.stringify(favs);
+    $$(`[data-fav="${d.fav}"]`).forEach(b => b.setAttribute("aria-pressed", d.fav in favs));
+    drawControls();
+    if (state.view === "favori") load();
+  } else if (d.open) detail(d.open);
+  else if ("close" in d) t.closest("dialog").close();
+  else if (t.id === "account") accountDialog();
+  else if (d.acc) d.acc === "nokey" ? accountAction("key", "") : accountAction(d.acc);
+  else if (d.stage) { stage.forEach(g => g.on = g.id === d.stage); drawStage(); $(`[data-stage="${d.stage}"]`).focus({ preventScroll: true }); }
+  else if (d.view) { state.view = d.view; drawStage(); update(); }
+  else if (d.cur) { cur = localStorage.cur = d.cur; drawStage(); update(); }
+  else if (d.store) { state.stores.has(d.store) ? state.stores.delete(d.store) : state.stores.add(d.store); update(); }
+  else if (t.closest("[data-filter]")) { state[t.closest("[data-filter]").dataset.filter] = d.v; update(); }
+  else if (t.id === "theme") localStorage.theme = document.documentElement.dataset.theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  else if (t.id === "refresh") api("/api/refresh", { method: "POST" }).then(() => setTimeout(poll, 400)).catch(() => {});
+  else if (t.id === "openFilters") $("#filters").classList.toggle("open");
+  else if (t.id === "clear") { state.stores.clear(); Object.assign(state, { pct: "", max: "", rating: "", genre: "", q: "" }); $("#q").value = ""; drawStage(); update(); }
+});
+$("#detail").addEventListener("close", () => { const b = $(`.card [data-open="${open}"]`); b?.focus({ preventScroll: true }); });
+$("#dlc").addEventListener("change", e => { state.dlc = e.target.checked; load(); });
+$("#hideowned").addEventListener("change", e => { state.hideowned = e.target.checked; load(); });
+$("#sort").addEventListener("change", e => { state.sort = e.target.value; load(); });
+let typing;
+$("#q").addEventListener("input", e => { clearTimeout(typing); typing = setTimeout(() => { state.q = e.target.value.trim(); drawStage(); update(); }, 350); });
+document.addEventListener("keydown", e => {
+  if (e.key === "/" && !/INPUT|SELECT/.test(document.activeElement.tagName) && !$("dialog[open]")) { e.preventDefault(); $("#q").focus(); }
+});
+new IntersectionObserver(([x]) => x.isIntersecting && load(false), { rootMargin: "900px" }).observe($("#more"));
+
+const back = location.hash;
+if (back) history.replaceState(null, "", "/");
+if (back === "#giris-tamam") state.view = "istek";
+drawControls();
+poll().then(() => { if (back === "#giris-olmadi") accountDialog("Steam girişi tamamlanmadı. Yeniden dene."); });

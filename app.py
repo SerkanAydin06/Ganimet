@@ -1,0 +1,521 @@
+"""Ganimet: bedava ve indirimli oyunları tek ekranda toplayan yerel uygulama."""
+import argparse
+import functools
+import hashlib
+import json
+import math
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+import unicodedata
+import webbrowser
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+import account
+import sources
+
+ROOT = Path(__file__).resolve().parent
+WEB = ROOT / "web"
+DATA = ROOT / "data"
+PORT = 8787
+FREE_EVERY = 30 * 60
+DEALS_EVERY = 6 * 3600
+MAJOR = {"Steam", "Epic Games", "GOG", "Ubisoft"}
+QUIET_STORES = {"itch.io", "Diğer"}     # listede görünür, bildirim göndermez
+
+SOURCES = {     # ad: (fonksiyon, yenileme aralığı)
+    "Epic bedava": (sources.epic_free, FREE_EVERY),
+    "GamerPower": (sources.gamerpower_free, FREE_EVERY),
+    "Steam bedava": (sources.steam_free, FREE_EVERY),
+    "GOG": (sources.gog_deals, DEALS_EVERY),
+}
+STEAM = [f"Steam {i + 1}" for i in range(sources.STEAM_PARTS)]
+for i, name in enumerate(STEAM):
+    SOURCES[name] = (functools.partial(sources.steam_deals, i), DEALS_EVERY)
+SHOPS = list(sources.CHEAPSHARK_STORES.values())
+for sid, name in sources.CHEAPSHARK_STORES.items():
+    SOURCES[name] = (functools.partial(sources.cheapshark_deals, sid), DEALS_EVERY)
+# İstek sınırı olan servisler: her seferinde bir parça, aralarında en az bu kadar saniye.
+QUEUES = [(STEAM, 5 * 60), (SHOPS, 50)]
+WISHLIST = "İstek listesi"
+SOURCES[WISHLIST] = (lambda: STORE.sync_account(), 3600)
+BLOCK_PAUSE = 20 * 60   # 429 sonrası en az bekleme
+RETRY_AFTER = 10 * 60   # hata veren kaynağı yeniden deneme
+
+
+def load(name, default):
+    try:
+        return json.loads((DATA / name).read_text("utf-8"))
+    except (OSError, ValueError):
+        return default
+
+
+def save(name, value):
+    DATA.mkdir(exist_ok=True)
+    tmp = DATA / (name + ".tmp")
+    tmp.write_text(json.dumps(value, ensure_ascii=False), "utf-8")
+    os.replace(tmp, DATA / name)
+
+
+def norm(title):
+    t = unicodedata.normalize("NFKD", re.sub("[™®©]", "", title)).lower()
+    return "".join(c for c in t if c.isalnum())
+
+
+def parse_time(value):
+    """Yalnızca kesin (UTC) tarihler için; belirsiz olanlar None."""
+    try:
+        d = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return d.replace(tzinfo=d.tzinfo or timezone.utc).timestamp()
+    except (AttributeError, ValueError):
+        return None
+
+
+def group_offers(offers, assets):
+    """Aynı oyunun farklı mağazalardaki tekliflerini tek kayıtta birleştirir."""
+    groups, now = {}, time.time()
+    # Resmi kaynaklar önce: başlık, bitiş saati ve bölge fiyatı onlardan gelsin.
+    for o in sorted(offers, key=lambda o: not o["official"]):
+        end = parse_time(o["end"])
+        if end and end < now:
+            continue
+        key = norm(o["title"]) or o["title"]
+        g = groups.get(key)
+        if g and g["appid"] and o["appid"] and g["appid"] != o["appid"]:
+            key += f"#{o['appid']}"
+            g = groups.get(key)
+        if not g:
+            g = groups[key] = {
+                "id": hashlib.sha1(key.encode()).hexdigest()[:12], "title": o["title"], "kind": o["kind"],
+                "appid": None, "img": "", "thumb": "", "hero": "", "rating": None, "reviews": 0,
+                "year": None, "genres": [], "desc": "", "offers": {},
+            }
+        for f in ("appid", "hero", "year", "genres", "desc"):
+            g[f] = g[f] or o[f]
+        if o["kind"] == "game":
+            g["kind"] = "game"
+        if o["reviews"] > g["reviews"]:
+            g["rating"], g["reviews"] = o["rating"], o["reviews"]
+        g["img"] = g["img"] or o["img"]
+        if o["base"] and o["price"] == 0:
+            g["worth"] = o["base"]
+        old = g["offers"].get(o["store"])
+        # Aynı mağaza iki kaynaktan geldiyse ucuz olan kalır; eşitlikte resmi kaynak.
+        if not old or o["price"] < old["price"]:
+            g["offers"][o["store"]] = {k: o[k] for k in
+                                       ("store", "price", "base", "pct", "url", "end", "endExact", "start", "region")}
+        elif not old["base"] and o["base"]:
+            old["base"] = o["base"]
+    out = []
+    for g in groups.values():
+        a = assets.get(str(g["appid"])) or {}
+        g["thumb"] = g["img"]
+        g["img"] = a.get("img") or g["img"]
+        g["hero"] = a.get("hero") or g["hero"] or g["img"]
+        g["offers"] = sorted(g["offers"].values(), key=lambda x: (x["price"], -x["pct"]))
+        started = [o for o in g["offers"] if not (o["start"] and parse_time(o["start"]) > now)]
+        g["soon"] = not started
+        best = (started or g["offers"])[0]
+        g["price"], g["base"] = best["price"], best["base"]
+        g["pct"] = best["pct"]
+        g["free"] = best["price"] == 0 and best["pct"] == 100
+        popularity = math.log10(g["reviews"] + 1) / 6
+        g["score"] = (g["rating"] or 50) / 100 * popularity * (0.35 + g["pct"] / 100)
+        out.append(g)
+    return out
+
+
+class Store:
+    def __init__(self):
+        cache = load("cache.json", {})
+        self.offers = {k: v for k, v in cache.get("offers", {}).items() if k in SOURCES}
+        self.updated = cache.get("updated", {})
+        self.rate = cache.get("rate")
+        self.assets = load("assets.json", {})
+        self.errors, self.busy, self.tried = {}, set(), {}
+        self.queue_at = {}
+        self.account = load("account.json", {})
+        self.lock = threading.RLock()
+        self.notify_lock = threading.Lock()
+        self.games = []
+        self.rebuild()
+
+    def rebuild(self):
+        with self.lock:
+            offers = [o for rows in self.offers.values() for o in rows]
+            self.games = group_offers(offers, self.assets)
+
+    def persist(self):
+        with self.lock:
+            save("cache.json", {"offers": self.offers, "updated": self.updated, "rate": self.rate})
+
+    def run_source(self, name):
+        with self.lock:
+            if name in self.busy:
+                return
+            self.busy.add(name)
+            self.tried[name] = time.time()
+        try:
+            rows = SOURCES[name][0]()
+            with self.lock:
+                self.offers[name] = rows
+                self.updated[name] = time.time()
+                self.errors.pop(name, None)
+        except Exception as e:      # bir kaynak bozulursa eski verisi kalır, diğerleri sürer
+            with self.lock:
+                self.errors[name] = f"{type(e).__name__}: {e}"
+                if getattr(e, "code", None) == 429:     # sınıra takıldı: aynı servisin tüm sırasını beklet
+                    wait = e.headers.get("Retry-After") or ""
+                    pause = max(int(wait) if wait.isdigit() else 0, BLOCK_PAUSE)
+                    for i, (names, _) in enumerate(QUEUES):
+                        if name in names:
+                            self.queue_at[i] = time.time() + pause
+        finally:
+            with self.lock:
+                self.busy.discard(name)
+        self.rebuild()
+
+    def sync_account(self):
+        acc = self.account
+        if not acc:
+            return []
+        wish = account.wishlist(acc["steamid"])
+        rows = account.wishlist_offers(wish)
+        own, problem = acc.get("owned", []), None
+        if acc.get("key"):
+            try:
+                own = account.owned(acc["steamid"], account.unseal(acc["key"]))
+            except Exception as e:      # anahtar adreste gittiği için hata metni gösterilmez
+                problem = "Steam anahtarı kabul etmedi." if getattr(e, "code", 0) in (401, 403) else "Kütüphane şu an okunamadı."
+        with self.lock:
+            if self.account is not acc:     # eşitleme sürerken çıkış yapıldı
+                return []
+            acc.update(wishlist=wish, owned=own, problem=problem, synced=time.time())
+            save("account.json", acc)
+        return rows
+
+    def login(self, steamid):
+        name, avatar = account.profile(steamid)
+        with self.lock:
+            old = self.account if self.account.get("steamid") == steamid else {}
+            self.account = {**old, "steamid": steamid, "name": name, "avatar": avatar}
+            save("account.json", self.account)
+        self.resync()
+
+    def logout(self):
+        with self.lock:
+            self.account = {}
+            (DATA / "account.json").unlink(missing_ok=True)
+            self.offers.pop(WISHLIST, None)
+        self.rebuild()
+        self.persist()
+
+    def resync(self):
+        self.updated.pop(WISHLIST, None)
+        self.errors.pop(WISHLIST, None)
+        threading.Thread(target=self.refresh, daemon=True).start()
+
+    def refresh(self, force=False):
+        now = time.time()
+        due = [n for n, (_, every) in SOURCES.items()
+               if (force or now - self.updated.get(n, 0) > every)
+               and (n != WISHLIST or self.account)
+               and not (n in self.errors and now - self.tried.get(n, 0) < RETRY_AFTER)]
+        for i, (names, gap) in enumerate(QUEUES):
+            waiting = sorted((n for n in due if n in names), key=lambda n: self.updated.get(n, 0))
+            due = [n for n in due if n not in names]
+            if waiting and now - self.queue_at.get(i, 0) > gap:
+                self.queue_at[i] = now
+                due.append(waiting[0])
+        if not due:
+            return
+        try:
+            self.rate = sources.usd_try()
+        except Exception as e:
+            print("Kur alınamadı:", e, file=sys.stderr)
+        with ThreadPoolExecutor(len(due)) as ex:
+            list(ex.map(self.run_source, due))
+        missing = {g["appid"] for g in self.games if g["appid"] and str(g["appid"]) not in self.assets}
+        if missing:
+            found = sources.steam_assets(missing)
+            with self.lock:
+                self.assets.update(found)
+                save("assets.json", self.assets)
+            self.rebuild()
+        self.persist()
+        self.announce()
+
+    def announce(self):
+        with self.notify_lock:
+            seen = load("seen.json", None)
+            current = {f"{g['id']}:{o['store']}": g for g in self.games
+                       if g["free"] and not g["soon"] and g["kind"] == "game"
+                       for o in g["offers"] if o["price"] == 0 and o["store"] not in QUIET_STORES}
+            wish = set(self.account.get("wishlist", []))
+            deals = {f"istek:{g['id']}:{g['pct']}": g for g in self.games
+                     if g["appid"] in wish and 0 < g["pct"] < 100 and not g["soon"]}
+            new_deals = [g for k, g in deals.items() if k not in (seen or [])]
+            if new_deals:
+                seen = seen or []
+                save("seen.json", sorted(set(seen) | set(deals)))
+                seen = load("seen.json", seen)
+                if len(new_deals) > 3:
+                    top = sorted(new_deals, key=lambda g: -g["pct"])[:3]
+                    toast(f"İstek listende {len(new_deals)} oyun indirimde", ", ".join(f"{g['title']} %{g['pct']}" for g in top))
+                else:
+                    for g in new_deals:
+                        toast(f"İstek listenden: {g['title']}", f"{g['offers'][0]['store']}: %{g['pct']} indirimle ${g['price']:.2f}")
+            fresh = {k: g for k, g in current.items() if k not in (seen or [])}
+            if not fresh:
+                return
+            save("seen.json", sorted(set(seen or []) | set(current)))
+            games = list({g["id"]: g for g in fresh.values()}.values())
+            if len(games) > 3:
+                toast(f"{len(games)} bedava oyun var", ", ".join(g["title"] for g in games[:4]))
+            else:
+                for g in games:
+                    shops = ", ".join(o["store"] for o in g["offers"] if o["price"] == 0)
+                    toast(f"Bedava: {g['title']}", f"{shops} üzerinden hesabına ekleyebilirsin.")
+
+    def loop(self):
+        while True:
+            try:
+                self.refresh()
+            except Exception as e:
+                print("Yenileme hatası:", e, file=sys.stderr)
+            time.sleep(60)
+
+
+# Metinler dış kaynaktan geldiği için betiğe gömülmez, ortam değişkeniyle geçer.
+TOAST = r"""
+[void][Windows.UI.Notifications.ToastNotificationManager,Windows.UI.Notifications,ContentType=WindowsRuntime]
+$x=[Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02)
+$t=$x.GetElementsByTagName('text')
+[void]$t.Item(0).AppendChild($x.CreateTextNode($env:GANIMET_TITLE))
+[void]$t.Item(1).AppendChild($x.CreateTextNode($env:GANIMET_BODY))
+$x.DocumentElement.SetAttribute('activationType','protocol')
+$x.DocumentElement.SetAttribute('launch',$env:GANIMET_URL)
+$id='{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($id).Show([Windows.UI.Notifications.ToastNotification]::new($x))
+"""
+
+
+def toast(title, body):
+    if os.name != "nt" or not ARGS.notify:
+        return
+    env = {**os.environ, "GANIMET_TITLE": title, "GANIMET_BODY": body, "GANIMET_URL": f"http://127.0.0.1:{ARGS.port}/"}
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", TOAST], env=env,
+                           creationflags=0x08000000, timeout=30, capture_output=True)
+        if r.returncode or r.stderr:
+            print("Bildirim hatası:", r.stderr.decode("utf-8", "replace")[:300], file=sys.stderr)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print("Bildirim gönderilemedi:", e, file=sys.stderr)
+
+
+def mark(g, wish, own):
+    return {**g, "wish": g["appid"] in wish, "owned": g["appid"] in own}
+
+
+SORTS = {
+    # Büyük mağazaların bedavaları başta; az bilinenler "Bedava" sekmesinde.
+    "onerilen": lambda g: (-(g["free"] and any(o["price"] == 0 and o["store"] in MAJOR for o in g["offers"])), -g["score"]),
+    "indirim": lambda g: (-g["pct"], -g["score"]),
+    "ucuz": lambda g: (g["price"], -g["score"]),
+    "puan": lambda g: (-(g["rating"] or 0) if g["reviews"] >= 50 else 0, -g["reviews"]),
+    "populer": lambda g: -g["reviews"],
+    "yeni": lambda g: (-(g["year"] or 0), -g["score"]),
+}
+
+
+def query(games, p, acc=None):
+    acc = acc or {}
+    wish, own = set(acc.get("wishlist", [])), set(acc.get("owned", []))
+    def num(name, default):
+        try:
+            return float(p[name])
+        except (KeyError, ValueError):
+            return default
+
+    view = p.get("view", "hepsi")
+    if view == "ids":
+        ids = set(p.get("ids", "").split(","))
+        rows = [g for g in games if g["id"] in ids]
+    elif view == "istek":
+        rows = [g for g in games if g["appid"] in wish and (g["pct"] > 0 or p.get("alldeals") == "1")]
+    elif view == "yakinda":
+        rows = [g for g in games if g["soon"]]
+    elif view == "bedava":
+        rows = [g for g in games if g["free"] and not g["soon"]]
+    else:
+        rows = [g for g in games if not g["soon"] and g["pct"] > 0]
+    q = norm(p.get("q", ""))
+    if q:
+        rows = [g for g in rows if q in norm(g["title"])]
+    min_pct, max_price, min_rating = num("pct", 0), num("max", 1e9), num("rating", 0)
+    genre, dlc = p.get("genre"), p.get("dlc") == "1"
+    rows = [g for g in rows if g["pct"] >= min_pct and g["price"] <= max_price
+            and (g["rating"] or 0) >= min_rating and (not genre or genre in g["genres"])
+            and (dlc or view == "istek" or g["kind"] == "game")
+            and not (p.get("hideowned") == "1" and g["appid"] in own)]
+    counts = {}
+    for g in rows:
+        for o in g["offers"]:
+            counts[o["store"]] = counts.get(o["store"], 0) + 1
+    stores = set(filter(None, p.get("stores", "").split("|")))
+    if stores:
+        rows = [g for g in rows if any(o["store"] in stores for o in g["offers"])]
+    rows.sort(key=SORTS.get(p.get("sort"), SORTS["onerilen"]))
+    offset, limit = max(0, int(num("offset", 0))), min(120, max(1, int(num("limit", 48))))
+    return {"total": len(rows), "stores": counts, "games": [mark(g, wish, own) for g in rows[offset:offset + limit]]}
+
+
+class Handler(BaseHTTPRequestHandler):
+    TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml"}
+
+    def log_message(self, *a):
+        pass
+
+    def send(self, code, body, ctype="application/json"):
+        if not isinstance(body, bytes):
+            body = json.dumps(body, ensure_ascii=False).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", ctype + "; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def go(self, where):
+        self.send_response(302)
+        self.send_header("Location", where)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def local(self):
+        """Başka sitelerin bu sunucuya erişmesini engeller (DNS rebinding / CSRF)."""
+        hosts = {f"127.0.0.1:{ARGS.port}", f"localhost:{ARGS.port}"}
+        origin = self.headers.get("Origin")
+        return self.headers.get("Host") in hosts and (not origin or urlparse(origin).netloc in hosts)
+
+    def do_GET(self):
+        if not self.local():
+            return self.send(403, {"error": "yasak"})
+        url = urlparse(self.path)
+        p = {k: v[0] for k, v in parse_qs(url.query).items()}
+        try:
+            if url.path == "/api/games":
+                return self.send(200, query(STORE.games, p, STORE.account))
+            if url.path == "/api/status":
+                return self.send(200, self.status())
+            if url.path == "/auth/steam":
+                return self.go(account.login_url(self.headers["Host"]))
+            if url.path == "/auth/steam/return":
+                steamid = account.verify(p)
+                if steamid:
+                    STORE.login(steamid)
+                return self.go("/#giris-tamam" if steamid else "/#giris-olmadi")
+            if url.path == "/api/search":
+                rows, errors = sources.live_search(p.get("q", "")[:80]) if len(p.get("q", "")) > 1 else ([], [])
+                games = group_offers(rows, STORE.assets)
+                games.sort(key=lambda g: (norm(p["q"]) not in norm(g["title"]), -g["reviews"]) if p.get("q") else 0)
+                return self.send(200, {"games": [mark(g, set(STORE.account.get("wishlist", [])), set(STORE.account.get("owned", []))) for g in games[:40]], "errors": errors})
+            name = "index.html" if url.path == "/" else url.path.lstrip("/")
+            file = (WEB / name).resolve()
+            if file.parent == WEB and file.suffix in self.TYPES and file.is_file():
+                return self.send(200, file.read_bytes(), self.TYPES[file.suffix])
+            self.send(404, {"error": "bulunamadı"})
+        except (ConnectionError, TimeoutError):
+            pass
+        except Exception as e:
+            self.send(500, {"error": str(e)})
+
+    def do_POST(self):
+        if not self.local():
+            return self.send(403, {"error": "yasak"})
+        if self.path == "/api/refresh":
+            if not STORE.busy:
+                threading.Thread(target=STORE.refresh, args=(True,), daemon=True).start()
+            return self.send(202, {"ok": True})
+        if self.path == "/api/account/logout":
+            STORE.logout()
+            return self.send(200, {"ok": True})
+        if self.path == "/api/account/sync" and STORE.account:
+            STORE.resync()
+            return self.send(202, {"ok": True})
+        if self.path == "/api/account/key" and STORE.account:
+            size = self.headers.get("Content-Length", "0")
+            key = self.rfile.read(min(int(size) if size.isdigit() else 0, 200)).decode("utf-8", "replace").strip()
+            if key and not re.fullmatch(r"[0-9A-Fa-f]{32}", key):
+                return self.send(400, {"error": "Anahtar 32 karakter olmalı ve yalnızca 0-9 ile A-F içermeli."})
+            with STORE.lock:
+                STORE.account.update(key=account.seal(key) if key else None, problem=None)
+                if not key:
+                    STORE.account["owned"] = []
+                save("account.json", STORE.account)
+            STORE.resync()
+            return self.send(202, {"ok": True})
+        if self.path == "/api/quit":
+            self.send(200, {"ok": True})
+            threading.Thread(target=self.server.shutdown, daemon=True).start()
+            return None
+        self.send(404, {"error": "bulunamadı"})
+
+    def status(self):
+        live = [g for g in STORE.games if not g["soon"] and g["pct"] > 0 and g["kind"] == "game"]
+        acc = STORE.account
+        wish = set(acc.get("wishlist", []))
+        genres = {}
+        for g in live:
+            for n in g["genres"]:
+                genres[n] = genres.get(n, 0) + 1
+        return {
+            "account": None if not acc else {
+                "name": acc["name"], "avatar": acc["avatar"], "synced": acc.get("synced"), "problem": acc.get("problem"),
+                "wishlist": len(wish), "owned": len(acc.get("owned", [])), "hasKey": bool(acc.get("key")),
+                "deals": sum(g["appid"] in wish and g["pct"] > 0 for g in STORE.games)},
+            "busy": sorted(STORE.busy), "errors": STORE.errors, "rate": STORE.rate,
+            "updated": max(STORE.updated.values(), default=None),
+            "total": len(live), "free": sum(g["free"] for g in live),
+            "soon": sum(g["soon"] for g in STORE.games),
+            "genres": sorted(genres, key=genres.get, reverse=True),
+        }
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--port", type=int, default=PORT)
+    ap.add_argument("--no-browser", dest="browser", action="store_false")
+    ap.add_argument("--no-notify", dest="notify", action="store_false")
+    ARGS = ap.parse_args()
+    if sys.stdout is None:      # pythonw konsolsuz çalışır
+        DATA.mkdir(exist_ok=True)
+        sys.stdout = sys.stderr = open(DATA / "log.txt", "w", encoding="utf-8", buffering=1)
+    address = f"http://127.0.0.1:{ARGS.port}/"
+
+    class Server(ThreadingHTTPServer):
+        allow_reuse_address = False     # Windows'ta aynı portu ikinci kez açmasın
+        daemon_threads = True
+
+    try:
+        server = Server(("127.0.0.1", ARGS.port), Handler)
+    except OSError:
+        if ARGS.browser:
+            webbrowser.open(address)    # zaten çalışıyor
+        sys.exit(0)
+    STORE = Store()
+    threading.Thread(target=STORE.loop, daemon=True).start()
+    if ARGS.browser:
+        webbrowser.open(address)
+    print("Ganimet hazır:", address)
+    server.serve_forever()
+else:
+    ARGS = argparse.Namespace(port=PORT, notify=False)

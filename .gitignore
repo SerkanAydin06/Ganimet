@@ -1,0 +1,6 @@
+# Kişisel veri: Steam hesabı, API anahtarı, önbellek
+data/
+
+__pycache__/
+*.pyc
+.claude/
