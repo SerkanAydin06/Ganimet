@@ -21,6 +21,7 @@ from urllib.parse import parse_qs, urlparse
 import account
 import sources
 
+VERSION = "1.1.0"
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
 # Paketlenmiş uygulama verisini kullanıcı klasöründe tutar; güncelleme silmesin.
@@ -60,7 +61,7 @@ def load(name, default):
 
 
 def save(name, value):
-    DATA.mkdir(exist_ok=True)
+    (DATA / name).parent.mkdir(parents=True, exist_ok=True)
     tmp = DATA / (name + ".tmp")
     tmp.write_text(json.dumps(value, ensure_ascii=False), "utf-8")
     os.replace(tmp, DATA / name)
@@ -481,6 +482,10 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/show" and "show" in HOOKS:
             HOOKS["show"]()
             return self.send(200, {"ok": True})
+        if self.path == "/api/update" and "update" in HOOKS and UPDATE["ready"]:
+            self.send(202, {"ok": True})
+            threading.Thread(target=HOOKS["update"], daemon=True).start()
+            return None
         if self.path == "/api/quit":
             self.send(200, {"ok": True})
             threading.Thread(target=HOOKS.get("quit", self.server.shutdown), daemon=True).start()
@@ -500,6 +505,7 @@ class Handler(BaseHTTPRequestHandler):
                 "name": acc["name"], "avatar": acc["avatar"], "synced": acc.get("synced"), "problem": acc.get("problem"),
                 "wishlist": len(wish), "owned": len(acc.get("owned", [])), "hasKey": bool(acc.get("key")),
                 "deals": sum(g["appid"] in wish and g["pct"] > 0 for g in STORE.games)},
+            "version": VERSION, "update": UPDATE["ready"],
             "busy": sorted(STORE.busy), "errors": STORE.errors, "rate": STORE.rate,
             "updated": max(STORE.updated.values(), default=None),
             "total": len(live), "free": sum(g["free"] for g in live),
@@ -527,7 +533,8 @@ def start(port, notify=True, desktop=False):
 
 
 ARGS = argparse.Namespace(port=PORT, notify=False, desktop=False)
-HOOKS = {}      # masaüstü penceresi "show" ve "quit" işlevlerini buraya koyar
+HOOKS = {}      # masaüstü penceresi "show", "quit" ve "update" işlevlerini buraya koyar
+UPDATE = {"ready": None}    # indirilmiş, kurulmayı bekleyen sürüm
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()

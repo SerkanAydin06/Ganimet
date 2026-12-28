@@ -1,0 +1,28 @@
+name: Yayınla
+
+# v1.2.3 gibi bir etiket gelince uygulamayı paketleyip yayınlar.
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+jobs:
+  yayinla:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt
+      - run: python -X utf8 paketle.py "$env:GITHUB_REF_NAME"
+      - name: Yayını oluştur
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$env:GITHUB_REF_NAME" dist/Ganimet-Kurulum.exe dist/Ganimet-windows.zip
+          --verify-tag --title "Ganimet $env:GITHUB_REF_NAME"
+          --notes "Kurmak için Ganimet-Kurulum.exe dosyasını indirip çalıştır. Kurulu uygulama kendini günceller."

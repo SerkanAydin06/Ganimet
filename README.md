@@ -14,11 +14,17 @@ Steam, Epic Games, GOG ve diğer mağazalardaki bedava ve indirimli oyunları te
 
 ## Kurulum
 
-Windows 10/11 ve [Python 3](https://www.python.org/downloads/) gerekir (Windows 11 ve Python 3.13 ile denendi).
+Windows 11 ile denendi.
 
-**Uygulama olarak:** Bu repoyu indir ve `paketle.bat` dosyasını çalıştır. Uygulama `dist\Ganimet\Ganimet.exe` olarak oluşur. Klasörün tamamını istediğin yere taşıyabilirsin. Windows ile başlatma seçeneği tepsi simgesinin menüsündedir.
+[**Ganimet-Kurulum.exe dosyasını indir**](https://github.com/SerkanAydin06/Ganimet/releases/latest/download/Ganimet-Kurulum.exe) ve çalıştır. Yönetici izni ya da başka bir program gerekmez. Dosya dijital olarak imzalı olmadığı için Windows uyarı gösterebilir.
 
-**Tarayıcıda, paket kurmadan:** `baslat.bat` dosyasına çift tıkla. Sayfa `http://127.0.0.1:8787` adresinde açılır. Kapatmak için `durdur.bat` dosyasını çalıştır.
+Uygulama yeni sürümleri kendisi indirir ve pencere kapalıyken kurar. Windows ile birlikte başlar; bunu tepsi simgesinin menüsünden kapatabilirsin.
+
+## Geliştirme
+
+**Paketleme:** `paketle.bat`, uygulamayı ve kurulum dosyasını `dist` klasörüne üretir. Yayınlamak için `app.py` içindeki `VERSION` değerini artırıp aynı numarayla etiket gönder (`v1.2.3`); GitHub Actions gerisini yapar.
+
+**Paketlemeden, tarayıcıda:** [Python 3](https://www.python.org/downloads/) kuruluysa `baslat.bat` dosyasına çift tıkla. Sayfa `http://127.0.0.1:8787` adresinde açılır. Kapatmak için `durdur.bat` dosyasını çalıştır.
 
 Mağazaların istek sınırları olduğu için ilk tarama parça parça ilerler. Bedava oyunlar hemen gelir, bütün indirimlerin dolması yarım saat kadar sürebilir. Bildirimler yalnızca program açıkken çalışır.
 
@@ -40,7 +46,9 @@ Bu proje adı geçen mağazalarla bağlantılı değildir.
 | Dosya | Görevi |
 |---|---|
 | `desktop.py` | Uygulama penceresi, tepsi simgesi, Windows ile başlatma |
-| `paketle.bat` | Ganimet.exe dosyasını üretir |
+| `update.py` | Kendi kendini güncelleme |
+| `kurulum.py` | Kurulum programı |
+| `paketle.py` | Uygulamayı ve kurulum dosyasını üretir |
 | `app.py` | Yerel sunucu, tarama zamanlaması, bildirimler |
 | `sources.py` | Mağaza kaynakları |
 | `account.py` | Steam girişi ve istek listesi |

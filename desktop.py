@@ -4,16 +4,19 @@ import json
 import os
 import sys
 import threading
+import time
 import urllib.request
 import webbrowser
 import winreg
 
 import app
+import update
 
 ADDRESS = f"http://127.0.0.1:{app.PORT}"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 FROZEN = getattr(sys, "frozen", False)
 ICON = app.ROOT / "icon.ico"
+UPDATE_EVERY = 3 * 3600
 CAPTION = {"dark": (0x11141F, 0xF4F2EC), "light": (0xECEEF3, 0x171B29)}
 
 
@@ -65,6 +68,7 @@ class Desktop:
         from PIL import Image
 
         self.server, self.webview, self.quitting = server, webview, False
+        self.visible = not hidden
         self.prefs = app.load("window.json", {})
         self.window = webview.create_window(
             "Ganimet", ADDRESS + "/?app=1", js_api=Bridge(self), hidden=hidden,
@@ -73,6 +77,7 @@ class Desktop:
         self.window.events.closing += self.on_closing
         self.window.events.shown += lambda: self.paint(self.prefs.get("theme", "dark"))
         app.HOOKS["show"], app.HOOKS["quit"] = self.show, self.quit
+        app.HOOKS["update"] = self.update
         item = pystray.MenuItem
         self.tray = pystray.Icon("Ganimet", Image.open(ICON), "Ganimet", pystray.Menu(
             item("Ganimet’i aç", lambda: self.show(), default=True),
@@ -83,12 +88,38 @@ class Desktop:
 
     def run(self):
         self.tray.run_detached()
+        if FROZEN:
+            threading.Thread(target=self.watch_updates, daemon=True).start()
         self.webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True
         self.webview.start(private_mode=False, storage_path=str(app.DATA / "webview"), icon=str(ICON))
         self.tray.stop()
         self.server.shutdown()
 
+    def watch_updates(self):
+        """Yeni sürümü sessizce indirir; pencere kapalıyken kendiliğinden kurar."""
+        time.sleep(8)
+        update.cleanup()
+        checked = 0
+        while not self.quitting:
+            if not app.UPDATE["ready"] and time.time() - checked > UPDATE_EVERY:
+                checked = time.time()
+                try:
+                    app.UPDATE["ready"] = update.fetch()
+                except Exception as e:
+                    print("Güncelleme denetlenemedi:", e, file=sys.stderr)
+            if app.UPDATE["ready"] and not self.visible:
+                self.update()
+                return
+            time.sleep(5)
+
+    def update(self):
+        if self.quitting or not update.staged():
+            return
+        update.begin(hidden=not self.visible)
+        self.quit()
+
     def show(self):
+        self.visible = True
         self.window.show()
         hwnd = self.handle()
         if hwnd:
@@ -103,6 +134,7 @@ class Desktop:
     def on_closing(self):
         """Çarpı pencereyi gizler; tarama ve bildirimler tepside sürer."""
         if not self.quitting:
+            self.visible = False
             first = not self.prefs.get("told")
             self.prefs.update(width=self.window.width, height=self.window.height, told=True)
             app.save("window.json", self.prefs)
@@ -149,6 +181,10 @@ def main():
     app.DATA.mkdir(parents=True, exist_ok=True)
     if sys.stdout is None:
         sys.stdout = sys.stderr = open(app.DATA / "log.txt", "a", encoding="utf-8", buffering=1)
+    os.chdir(app.DATA)      # uygulama klasörü kilitlenmesin, güncelleme onu değiştirebilsin
+    if "--apply" in sys.argv:
+        i = sys.argv.index("--apply")
+        return update.apply(sys.argv[i + 1], sys.argv[i + 2], "--hidden" in sys.argv)
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(app.APP_ID)
     server = app.start(app.PORT, notify=True, desktop=True)
     if not server:
@@ -156,6 +192,9 @@ def main():
             ctypes.windll.user32.MessageBoxW(None, f"Ganimet açılamadı: {app.PORT} numaralı bağlantı noktası başka bir programda.", "Ganimet", 0x10)
         return
     if FROZEN:
+        if update.staged():     # önceki açılışta inen sürümü pencere gelmeden kur
+            server.server_close()
+            return update.begin("--hidden" in sys.argv)
         register()
     threading.Thread(target=server.serve_forever, daemon=True).start()
     Desktop(server, "--hidden" in sys.argv).run()

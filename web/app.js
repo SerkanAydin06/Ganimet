@@ -231,6 +231,10 @@ async function poll() {
     b.title = (status.updated ? "Son tarama " + new Date(status.updated * 1000).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" }) : "")
       + (errors.length ? `. Yanıt vermeyen kaynak: ${errors.join(", ")}` : "");
     drawAccount();
+    $("#ver").hidden = false;
+    $("#ver small").textContent = "Sürüm " + status.version;
+    $("#update").hidden = !status.update;
+    if (!$("#update").disabled) $("#update").textContent = `${status.update} sürümüne güncelle`;
     const n = { istek: status.account ? status.account.deals : "", hepsi: status.total, bedava: status.free, yakinda: status.soon };
     for (const k in n) $(`[data-view=${k}] b`).textContent = n[k] === "" ? "" : nf.format(n[k]);
     $("#genres").innerHTML = '<button data-v="">Hepsi</button>' + status.genres.map(x => `<button data-v="${esc(x)}">${esc(x)}</button>`).join("");
@@ -312,6 +316,11 @@ document.addEventListener("click", e => {
   else if (t.closest("[data-filter]")) { state[t.closest("[data-filter]").dataset.filter] = d.v; update(); }
   else if (t.id === "theme") { localStorage.theme = document.documentElement.dataset.theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark"; paintWindow(); }
   else if (t.id === "refresh") api("/api/refresh", { method: "POST" }).then(() => setTimeout(poll, 400)).catch(() => {});
+  else if (t.id === "update") {
+    t.disabled = true;
+    t.textContent = "Yeniden başlatılıyor…";
+    api("/api/update", { method: "POST" }).catch(() => { t.disabled = false; });
+  }
   else if (t.id === "openFilters") $("#filters").classList.toggle("open");
   else if (t.id === "clear") { state.stores.clear(); Object.assign(state, { pct: "", max: "", rating: "", genre: "", q: "" }); $("#q").value = ""; drawStage(); update(); }
 });

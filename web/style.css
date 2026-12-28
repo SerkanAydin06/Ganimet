@@ -180,6 +180,10 @@ dialog[open] { animation: rise .22s cubic-bezier(.2,.8,.3,1); } @keyframes rise 
 .app .tabs button[aria-pressed=true] { background: var(--raise); }
 .app .tabs b { margin-left: auto; font-size: 13px; }
 .app .layout { grid-template-columns: 208px minmax(0, 1fr); gap: 28px; } .app .grid { grid-template-columns: repeat(auto-fill, minmax(214px, 1fr)); }
+.ver { display: none; }
+.app .ver { display: block; margin-top: auto; padding: 14px 12px 0; } .ver small { color: var(--soft); font-size: 13px; }
+.app .tabs #update { width: 100%; margin-bottom: 10px; justify-content: center; text-align: center; white-space: normal; background: var(--free); color: var(--on-free); }
+.app .tabs #update:hover { background: var(--free); filter: brightness(1.08); }
 .app aside { top: 96px; max-height: calc(100vh - 112px); }
 
 /* ---- küçük ekranlar ---- */
