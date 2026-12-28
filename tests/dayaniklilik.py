@@ -1,4 +1,4 @@
-import json, shutil, sys, time
+import json, shutil, subprocess, sys, time
 from pathlib import Path
 sys.dont_write_bytecode = True; sys.path.insert(0, sys.argv[1]); import app, kurulum, sources
 D = app.DATA = Path(sys.argv[2]) / "dayaniklilik"; shutil.rmtree(D, ignore_errors=True); D.mkdir()
@@ -28,4 +28,7 @@ t = D / "Ganimet"; t.mkdir(); (t / "eski.txt").write_text("1")
 try: kurulum.swap(D / "yok", t); raise SystemExit("hata beklenirdi")
 except OSError: assert (t / "eski.txt").exists()
 y = D / "Ganimet.yeni"; y.mkdir(); (y / "yeni.txt").write_text("1"); kurulum.swap(y, t); assert (t / "yeni.txt").exists()
+# tarama sürerken kapanış beklemez
+code = "import sys,threading,time; sys.path.insert(0,sys.argv[1]); import app\nfrom concurrent.futures import ThreadPoolExecutor as E\ndef f():\n  with E(2) as x: list(x.map(time.sleep,[30,30]))\nthreading.Thread(target=f,daemon=True).start(); time.sleep(.3); app.leave()"
+t0 = time.time(); assert subprocess.run([sys.executable, "-B", "-c", code, sys.argv[1]], timeout=25).returncode == 0 and time.time() - t0 < 20
 print("dayaniklilik TAMAM")

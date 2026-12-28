@@ -25,7 +25,7 @@ FILES = r"""
 Wait-Process -Id $env:GANIMET_PID -Timeout 30 -ErrorAction SilentlyContinue
 $paths = @((Join-Path $env:GANIMET_DIR 'Ganimet.exe'), (Join-Path $env:GANIMET_DIR '_internal'), "$env:GANIMET_DIR.eski")
 if ($env:GANIMET_DATA) { $paths += $env:GANIMET_DATA }
-foreach ($try in 1..20) {
+foreach ($try in 1..100) {
   $left = @($paths | Where-Object { Test-Path -LiteralPath $_ })
   if (-not $left) { break }
   $left | ForEach-Object { Remove-Item -LiteralPath $_ -Recurse -Force -ErrorAction SilentlyContinue }

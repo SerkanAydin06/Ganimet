@@ -22,7 +22,7 @@ import account
 import library
 import sources
 
-VERSION = "1.7.1"
+VERSION = "1.7.2"
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
 # Paketlenmiş uygulama verisini kullanıcı klasöründe tutar; güncelleme silmesin.
@@ -93,6 +93,12 @@ def save(name, value):
                 if attempt == 39:
                     raise
                 time.sleep(0.05)
+
+
+def leave():
+    """Hemen kapanır. Yoksa Python süren indirmelerin bitmesini bekler; güncelleme ve kaldırma dosyaları kilitli bulur."""
+    with SAVING:        # yarım kayıt kalmasın
+        os._exit(0)
 
 
 def norm(title):

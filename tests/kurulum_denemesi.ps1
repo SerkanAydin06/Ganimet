@@ -12,7 +12,7 @@ function Invoke-Program($file, $list) {      # Start-Process -Wait, açılan Gan
   "Bitti: $file $list"
 }
 function Wait-Until($what, [scriptblock]$test) {
-  foreach ($i in 1..40) { if (& $test) { "Tamam: $what"; return }; Start-Sleep 1 }
+  foreach ($i in 1..60) { if (& $test) { "Tamam: $what"; return }; Start-Sleep 1 }
   $log = (Get-Content "$env:LOCALAPPDATA\Ganimet\log.txt" -Tail 5 -ErrorAction SilentlyContinue) -join ' / '
   throw "Olmadı: $what. Günlük: $log"
 }

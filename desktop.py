@@ -287,6 +287,7 @@ def main():
         register()
     threading.Thread(target=server.serve_forever, daemon=True).start()
     Desktop(server, "--hidden" in sys.argv).run()
+    app.leave()
 
 
 if __name__ == "__main__":
