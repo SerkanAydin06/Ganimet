@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -48,7 +49,12 @@ def fetch():
     """Yeni sürüm varsa indirip hazırlar; hazır sürümün numarasını döndürür."""
     if staged():
         return staged()
-    rel = sources.fetch(f"https://api.github.com/repos/{REPO}/releases/latest", 0)
+    try:
+        rel = sources.fetch(f"https://api.github.com/repos/{REPO}/releases/latest", 0)
+    except urllib.error.HTTPError as e:
+        if e.code == 404:       # yayın yok
+            return None
+        raise
     version = rel["tag_name"].lstrip("v")
     if not newer(version):
         return None
