@@ -22,7 +22,7 @@ import account
 import library
 import sources
 
-VERSION = "1.5.0"
+VERSION = "1.5.1"
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
 # Paketlenmiş uygulama verisini kullanıcı klasöründe tutar; güncelleme silmesin.
@@ -252,6 +252,7 @@ class Store:
         wish = account.wishlist(acc["steamid"])
         rows = account.wishlist_offers(wish)
         own, problem = acc.get("owned", []), None
+        name, avatar = account.profile(acc["steamid"]) or (acc["name"], acc["avatar"])     # girişte okunamadıysa burada düzelir
         if acc.get("key"):
             try:
                 own = account.owned(acc["steamid"], account.unseal(acc["key"]))
@@ -260,14 +261,15 @@ class Store:
         with self.lock:
             if self.account is not acc:     # eşitleme sürerken çıkış yapıldı
                 return []
-            acc.update(wishlist=wish, owned=own, problem=problem, synced=time.time())
+            acc.update(name=name, avatar=avatar, wishlist=wish, owned=own, problem=problem, synced=time.time())
             save("account.json", acc)
         return rows
 
     def login(self, steamid):
-        name, avatar = account.profile(steamid)
+        found = account.profile(steamid)
         with self.lock:
             old = self.account if self.account.get("steamid") == steamid else {}
+            name, avatar = found or (old.get("name", "Steam hesabı"), old.get("avatar", ""))
             self.account = {**old, "steamid": steamid, "name": name, "avatar": avatar}
             save("account.json", self.account)
         self.resync()

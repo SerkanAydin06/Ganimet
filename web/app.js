@@ -140,7 +140,7 @@ function drawEmpty(r) {
       $("#empty").innerHTML = '<h2>İstek listen boş</h2><p>Bir oyunun kapağındaki kalbe bas. Hangi mağazada olursa olsun indirime girince ya da bedava olunca bildirim gelir.</p><p>Steam’deki istek listeni de buraya ekleyebilirsin.</p><p style="margin-top:20px"><a class="cta" href="/auth/steam">Steam ile giriş yap</a></p>';
       $("#empty").hidden = false;
     } else if (!a.synced || status.busy.includes("İstek listesi")) message("İstek listen okunuyor", "Birkaç saniye içinde burada olacak.");
-    else if (!a.wishlist) message("İstek listen boş görünüyor", "Listende oyun varsa Steam’de gizli olabilir. Steam’de Profili Düzenle, Gizlilik Ayarları bölümünden Oyun Ayrıntıları’nı Herkese Açık yap, sonra hesap menüsünden yeniden eşitle.");
+    else if (!a.wishlist) message("İstek listen boş görünüyor", "Bir oyunun kapağındaki kalbe basarak buradan ekleyebilirsin. Steam listende oyun varsa Steam’de gizli olabilir. Steam’de Profili Düzenle, Gizlilik Ayarları bölümünden Oyun Ayrıntıları’nı Herkese Açık yap, sonra hesap menüsünden yeniden eşitle.");
     else message("İstek listende indirim yok", `${nf.format(a.wishlist)} oyunu takip ediyoruz. Biri indirime girince bildirim gelir.`);
   } else if (!r.total) {
     if (status?.busy.length && !filtered()) message("Mağazalar taranıyor", "İlk tarama bir iki dakika sürer. Oyunlar geldikçe burada görünecek.");

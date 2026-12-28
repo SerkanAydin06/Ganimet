@@ -49,15 +49,16 @@ def verify(p):
 
 
 def profile(steamid):
+    """(ad, resim adresi); okunamazsa None."""
     req = urllib.request.Request(f"https://steamcommunity.com/profiles/{steamid}/?xml=1", headers={"User-Agent": sources.UA})
     try:
         with urllib.request.urlopen(req, timeout=20) as r:
             text = r.read().decode("utf-8", "replace")
     except OSError:
-        return "Steam hesabı", ""
+        return None
     name = re.search(r"<steamID><!\[CDATA\[(.*?)\]\]>", text, re.S)
     pic = re.search(r"<avatarMedium><!\[CDATA\[(https://.*?)\]\]>", text)
-    return (name.group(1) if name else "Steam hesabı"), (pic.group(1) if pic else "")
+    return (name.group(1), pic.group(1) if pic else "") if name else None
 
 
 def wishlist(steamid):
