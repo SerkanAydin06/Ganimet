@@ -9,6 +9,8 @@ Steam, Epic Games, GOG ve diğer mağazalardaki bedava ve indirimli oyunları te
 - Mağaza, indirim, fiyat, puan ve türe göre filtreleme
 - İndirimde olmayan oyunlar için de mağazalarda canlı arama
 - Steam ile giriş: istek listendeki indirimler, isteğe bağlı olarak sahip olduğun oyunlar
+- Tek istek listesi: kalple eklediğin oyunlar ve Steam istek listen, bütün mağazalarda birlikte takip edilir
+- Bu bilgisayarda kurulu Epic ve Steam oyunlarını işaretleme (dosyalar yalnızca okunur, bir yere gönderilmez)
 - Yeni bedava oyunlar ve istek listesi indirimleri için Windows bildirimi
 - USD ve yaklaşık TL fiyat, açık ve koyu tema
 
@@ -52,4 +54,5 @@ Bu proje adı geçen mağazalarla bağlantılı değildir.
 | `app.py` | Yerel sunucu, tarama zamanlaması, bildirimler |
 | `sources.py` | Mağaza kaynakları |
 | `account.py` | Steam girişi ve istek listesi |
+| `library.py` | Bilgisayarda kurulu oyunlar |
 | `web/` | Arayüz |

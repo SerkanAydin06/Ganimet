@@ -6,7 +6,7 @@ const HEART = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16.5S3.5
 
 const PAGE = 48;
 const state = { view: "hepsi", stores: new Set(), pct: "", max: "", rating: "", genre: "", dlc: false, hideowned: false, sort: "onerilen", q: "" };
-let favs = JSON.parse(localStorage.favs || "{}");       // id -> oyun adı
+let favs = {}, heartApps = new Set();       // kalpler sunucuda durur: id -> {title, appid}
 let cur = localStorage.cur || "USD", rate = null, status = null, lastUpdate = null;
 let offset = 0, total = 0, loading = false, ticket = 0, firstPage = "", stage = [], open = null;
 const known = new Map();
@@ -35,7 +35,15 @@ const tag = (g, cls = "") => g.soon ? `<span class="tag ${cls}">Yakında</span>`
 const picture = (g, src, cls = "") => src || g.thumb
   ? `<img src="${link(src || g.thumb)}" data-alt="${link(g.thumb)}" data-name="${esc(g.title)}" alt="" loading="lazy" class="${cls}">`
   : `<div class="noimg">${esc(g.title)}</div>`;
-const heart = g => `<button class="heart" data-fav="${g.id}" aria-pressed="${g.id in favs}" aria-label="${esc(g.title)}: favori">${HEART}</button>`;
+const isFav = g => g.id in favs || !!g.appid && heartApps.has(g.appid);
+const heart = g => `<button class="heart" data-fav="${g.id}" aria-pressed="${isFav(g)}" title="İstek listesi" aria-label="${esc(g.title)}: istek listesinde">${HEART}</button>`;
+function setFavs(f) { favs = f; heartApps = new Set(Object.values(f).map(x => x.appid).filter(Boolean)); }
+const sendHearts = (what, items) => api("/api/hearts/" + what, { method: "POST", body: JSON.stringify(items) }).then(setFavs);
+async function loadHearts() {
+  const old = Object.entries(JSON.parse(localStorage.favs || "{}"));      // 1.3 ve öncesindeki favoriler
+  if (old.length) { await sendHearts("add", old.map(([id, title]) => ({ id, title }))); localStorage.removeItem("favs"); }
+  else setFavs(await api("/api/hearts"));
+}
 
 // Görsel açılmazsa önce küçük kapağı, o da yoksa oyunun adını göster.
 document.addEventListener("error", e => {
@@ -63,7 +71,6 @@ function card(g) {
 // ---------------------------------------------------------------- liste
 function params(extra) {
   const p = new URLSearchParams({ view: state.view, sort: state.sort, limit: PAGE, ...extra });
-  if (state.view === "favori") { p.set("view", "ids"); p.set("ids", Object.keys(favs).join(",")); p.set("dlc", "1"); }
   for (const k of ["pct", "max", "rating", "genre", "q"]) if (state[k]) p.set(k, state[k]);
   if (state.stores.size) p.set("stores", [...state.stores].join("|"));
   if (state.dlc) p.set("dlc", "1");
@@ -119,15 +126,16 @@ function message(title, text) {
 }
 function drawEmpty(r) {
   $("#empty").hidden = true;
-  if (state.view === "favori") {
-    const found = new Set(r.games.map(g => g.id)), gone = Object.entries(favs).filter(([id]) => !found.has(id));
-    if (!Object.keys(favs).length) message("Henüz favorin yok", "Bir oyunun kapağındaki kalbe basınca burada görünür.");
-    else if (gone.length && !filtered()) message("Şu an indirimde olmayanlar", gone.map(([, t]) => t).join(", "));
-    else if (!r.total) message("Bu filtrelere uyan favori yok", "Filtreleri gevşetmeyi dene.");
+  const waiting = state.view === "istek" && !filtered() && r.total <= PAGE
+    ? Object.entries(favs).filter(([id, f]) => !r.games.some(g => g.id === id || f.appid && g.appid === f.appid)) : [];
+  if (waiting.length) {     // hiçbir listede fiyatı bulunmayanlar
+    message("Takipte, şu an indirimi yok", "Biri indirime girince ya da bedava olunca bildirim gelir.");
+    $("#empty").insertAdjacentHTML("beforeend", `<div class="waiting">${waiting.map(([id, f]) =>
+      `<button class="ghost" data-unfav="${id}" aria-label="${esc(f.title)}: listeden çıkar">${esc(f.title)} <span aria-hidden="true">×</span></button>`).join("")}</div>`);
   } else if (state.view === "istek" && !r.total && !filtered()) {
     const a = status?.account;
     if (!a) {
-      $("#empty").innerHTML = '<h2>İstek listeni buraya getir</h2><p>Steam ile giriş yap. İstek listendeki oyunların bütün mağazalardaki indirimlerini burada gör.</p><p style="margin-top:20px"><a class="cta" href="/auth/steam">Steam ile giriş yap</a></p>';
+      $("#empty").innerHTML = '<h2>İstek listen boş</h2><p>Bir oyunun kapağındaki kalbe bas. Hangi mağazada olursa olsun indirime girince ya da bedava olunca bildirim gelir.</p><p>Steam’deki istek listeni de buraya ekleyebilirsin.</p><p style="margin-top:20px"><a class="cta" href="/auth/steam">Steam ile giriş yap</a></p>';
       $("#empty").hidden = false;
     } else if (!a.synced || status.busy.includes("İstek listesi")) message("İstek listen okunuyor", "Birkaç saniye içinde burada olacak.");
     else if (!a.wishlist) message("İstek listen boş görünüyor", "Listende oyun varsa Steam’de gizli olabilir. Steam’de Profili Düzenle, Gizlilik Ayarları bölümünden Oyun Ayrıntıları’nı Herkese Açık yap, sonra hesap menüsünden yeniden eşitle.");
@@ -169,7 +177,6 @@ function drawControls() {
   $$("[data-filter]").forEach(box => $$("button", box).forEach(b =>
     b.setAttribute("aria-pressed", b.dataset.v === state[box.dataset.filter])));
   $$('[data-filter=max] button').forEach(b => { if (b.dataset.v) b.textContent = money(+b.dataset.v).replace(".00", ""); });
-  $("[data-view=favori] b").textContent = Object.keys(favs).length || "";
   $("#clear").hidden = !filtered();
 }
 const update = () => {
@@ -249,7 +256,7 @@ async function poll() {
     drawVersion();
     $("#update").hidden = !status.update;
     if (!$("#update").disabled) $("#update").textContent = `Güncelle (${status.update})`;
-    const n = { istek: status.account ? status.account.deals : "", hepsi: status.total, bedava: status.free, yakinda: status.soon };
+    const n = { istek: status.wish || "", hepsi: status.total, bedava: status.free, yakinda: status.soon };
     for (const k in n) $(`[data-view=${k}] b`).textContent = n[k] === "" ? "" : nf.format(n[k]);
     if (genres !== (genres = status.genres.join())) $("#genres").innerHTML = '<button data-v="">Hepsi</button>' + status.genres.map(x => `<button data-v="${esc(x)}">${esc(x)}</button>`).join("");
     drawControls();
@@ -280,7 +287,7 @@ function drawAccount() {
   const a = status.account, b = $("#account");
   b.innerHTML = a?.name ? `${a.avatar ? `<img src="${link(a.avatar)}" alt="">` : ""}<span>${esc(a.name)}</span>` : "Steam’i bağla";
   b.setAttribute("aria-label", a?.name ? `Steam hesabı: ${a.name}` : "Steam hesabını bağla");
-  $("#ownedBox").hidden = !a?.owned;
+  $("#ownedBox").hidden = !status.anyOwned;
 }
 function accountDialog(note = "") {
   const a = status?.account, d = $("#acc");
@@ -298,7 +305,7 @@ function accountDialog(note = "") {
     <p>İstek listendeki oyunların Steam, Epic, GOG ve diğer mağazalardaki indirimlerini tek yerde gör.</p>
     <p class="note">Girişi Steam’in kendi sayfasında yaparsın. Şifren Ganimet’e gelmez, yalnızca Steam kimlik numaran gelir.</p>
     ${warn ? `<p class="mid" role="alert">${esc(warn)}</p>` : ""}
-    <p class="note">Epic ve GOG hesapları şimdilik bağlanamıyor. O mağazalardaki oyunları kalple favorilerine ekleyebilirsin.</p>
+    <p class="note">Epic ve GOG hesapları şimdilik bağlanamıyor. O mağazalardaki oyunları kalple istek listene ekle, indirime girince haber verelim.</p>
     <div class="row"><a class="cta" href="/auth/steam">Steam ile giriş yap</a><button class="ghost" data-close>Vazgeç</button></div>`) + "</div>";
   if (!d.open) d.showModal();
 }
@@ -324,12 +331,15 @@ document.addEventListener("click", e => {
   if (!t) return;
   const d = t.dataset;
   if (d.fav) {
-    if (d.fav in favs) delete favs[d.fav]; else favs[d.fav] = known.get(d.fav).title;
-    localStorage.favs = JSON.stringify(favs);
-    $$(`[data-fav="${d.fav}"]`).forEach(b => b.setAttribute("aria-pressed", d.fav in favs));
-    drawControls();
-    if (state.view === "favori") load();
-  } else if (d.open) detail(d.open);
+    const g = known.get(d.fav);
+    sendHearts(isFav(g) ? "remove" : "add", [{ id: g.id, title: g.title, appid: g.appid }]).then(() => {
+      $$("[data-fav]").forEach(b => b.setAttribute("aria-pressed", isFav(known.get(b.dataset.fav))));
+      firstPage = "";       // kalp durumu değişti, liste yeniden çizilebilsin
+      if (state.view === "istek") load();
+      poll();
+    }).catch(() => {});
+  } else if (d.unfav) sendHearts("remove", [{ id: d.unfav, title: "", appid: favs[d.unfav]?.appid }]).then(() => { load(); poll(); }).catch(() => {});
+  else if (d.open) detail(d.open);
   else if ("close" in d) t.closest("dialog").close();
   else if (t.id === "account") accountDialog();
   else if (d.acc) d.acc === "nokey" ? accountAction("key", "") : accountAction(d.acc);
@@ -382,4 +392,4 @@ const back = location.hash;
 if (back) history.replaceState(null, "", "/");
 if (back === "#giris-tamam") state.view = "istek";
 drawControls();
-poll().then(() => { if (back === "#giris-olmadi") accountDialog("Steam girişi tamamlanmadı. Yeniden dene."); });
+loadHearts().catch(() => {}).then(poll).then(() => { if (back === "#giris-olmadi") accountDialog("Steam girişi tamamlanmadı. Yeniden dene."); });

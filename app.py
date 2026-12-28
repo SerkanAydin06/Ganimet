@@ -19,9 +19,10 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import account
+import library
 import sources
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
 # Paketlenmiş uygulama verisini kullanıcı klasöründe tutar; güncelleme silmesin.
@@ -49,6 +50,8 @@ for sid, name in sources.CHEAPSHARK_STORES.items():
 QUEUES = [(STEAM, 5 * 60), (SHOPS, 50)]
 WISHLIST = "İstek listesi"
 SOURCES[WISHLIST] = (lambda: STORE.sync_account(), 3600)
+HEARTS = "Kalpler"      # kalple eklenen oyunların güncel Steam fiyatı
+SOURCES[HEARTS] = (lambda: account.wishlist_offers(STORE.heart_appids()), 3600)
 BLOCK_PAUSE = 20 * 60   # 429 sonrası en az bekleme
 RETRY_AFTER = 10 * 60   # hata veren kaynağı yeniden deneme
 
@@ -141,6 +144,28 @@ def group_offers(offers, assets):
     return out
 
 
+class Me:
+    """Kullanıcının istek listesi ve sahip oldukları; oyunları buna göre işaretler."""
+
+    def __init__(self, acc=None, favs=None, installed=((), ())):
+        acc, self.favs = acc or {}, favs or {}
+        self.wish, self.own = set(acc.get("wishlist", [])), set(acc.get("owned", [])) | set(installed[0])
+        self.titles = {norm(t) for t in installed[1]}
+        self.hearts = {f["appid"] for f in self.favs.values() if f.get("appid")}
+
+    def fav(self, g):
+        return g["id"] in self.favs or g["appid"] in self.hearts
+
+    def wants(self, g):
+        return g["appid"] in self.wish or self.fav(g)
+
+    def owned(self, g):
+        return g["appid"] in self.own or bool(self.titles) and norm(g["title"]) in self.titles
+
+    def mark(self, g):
+        return {**g, "wish": g["appid"] in self.wish, "owned": self.owned(g)}
+
+
 class Store:
     def __init__(self):
         cache = load("cache.json", {})
@@ -151,6 +176,8 @@ class Store:
         self.errors, self.busy, self.tried = {}, set(), {}
         self.queue_at = {}
         self.account = load("account.json", {})
+        self.favs = load("favs.json", {})       # oyun kimliği -> {title, appid}
+        self.installed = ((), ())
         self.lock = threading.RLock()
         self.notify_lock = threading.Lock()
         self.games, self.rev, self.next_change = [], 0, math.inf
@@ -236,6 +263,54 @@ class Store:
         self.rebuild()
         self.persist()
 
+    def me(self):
+        return Me(self.account, self.favs, self.installed)
+
+    def heart_appids(self):
+        with self.lock:
+            return sorted({f["appid"] for f in self.favs.values() if f.get("appid")})
+
+    def set_hearts(self, items, on):
+        """items: [{id, title, appid}]. Kalpleri ekler ya da kaldırır, fiyatlarını arka planda getirir."""
+        with self.lock:
+            known = {g["id"]: g for g in self.games}
+            for f in items:
+                appid = f["appid"] or known.get(f["id"], {}).get("appid")
+                if on:
+                    self.favs[f["id"]] = {"title": f["title"], "appid": appid}
+                else:
+                    self.favs = {k: v for k, v in self.favs.items() if k != f["id"] and not (appid and v.get("appid") == appid)}
+            save("favs.json", self.favs)
+        threading.Thread(target=self.sync_hearts, args=({f["id"] for f in items} if on else set(),), daemon=True).start()
+
+    def mute(self, fresh):
+        """Kalplenirken zaten görünen indirim için ayrıca bildirim gitmesin."""
+        with self.notify_lock:
+            keys = {self.deal_key(g) for g in self.games if g["id"] in fresh and g["pct"] > 0}
+            seen = load("seen.json", None)
+            if keys and seen is not None:
+                save("seen.json", sorted(set(seen) | keys))
+
+    def sync_hearts(self, fresh):
+        self.mute(fresh)
+        while True:
+            ids = self.heart_appids()
+            if ids:
+                self.run_source(HEARTS)
+            else:
+                with self.lock:
+                    self.offers.pop(HEARTS, None)
+                self.rebuild()
+            if ids == self.heart_appids():
+                break
+        self.mute(fresh)        # fiyatı ancak şimdi gelenler için
+        self.fetch_assets()
+        self.persist()
+
+    @staticmethod
+    def deal_key(g):
+        return f"istek:{g['id']}:{g['pct']}"
+
     def resync(self):
         self.updated.pop(WISHLIST, None)
         self.errors.pop(WISHLIST, None)
@@ -245,7 +320,7 @@ class Store:
         now = time.time()
         due = [n for n, (_, every) in SOURCES.items()
                if (force or now - self.updated.get(n, 0) > every)
-               and (n != WISHLIST or self.account)
+               and (n != WISHLIST or self.account) and (n != HEARTS or self.heart_appids())
                and not (n in self.errors and now - self.tried.get(n, 0) < RETRY_AFTER)]
         for i, (names, gap) in enumerate(QUEUES):
             waiting = sorted((n for n in due if n in names), key=lambda n: self.updated.get(n, 0))
@@ -261,6 +336,11 @@ class Store:
             print("Kur alınamadı:", e, file=sys.stderr)
         with ThreadPoolExecutor(len(due)) as ex:
             list(ex.map(self.run_source, due))
+        self.fetch_assets()
+        self.persist()
+        self.announce()
+
+    def fetch_assets(self):
         missing = {g["appid"] for g in self.games if g["appid"] and str(g["appid"]) not in self.assets}
         if missing:
             found = sources.steam_assets(missing)
@@ -268,8 +348,6 @@ class Store:
                 self.assets.update(found)
                 save("assets.json", self.assets)
             self.rebuild()
-        self.persist()
-        self.announce()
 
     def announce(self):
         with self.notify_lock:
@@ -277,9 +355,9 @@ class Store:
             current = {f"{g['id']}:{o['store']}": g for g in self.games
                        if g["free"] and not g["soon"] and g["kind"] == "game"
                        for o in g["offers"] if o["price"] == 0 and o["store"] not in QUIET_STORES}
-            wish = set(self.account.get("wishlist", []))
-            deals = {f"istek:{g['id']}:{g['pct']}": g for g in self.games
-                     if g["appid"] in wish and 0 < g["pct"] < 100 and not g["soon"]}
+            me = self.me()
+            deals = {self.deal_key(g): g for g in self.games if me.wants(g) and g["pct"] > 0 and not g["soon"]}
+            current = {k: g for k, g in current.items() if not me.wants(g)}     # bunların kendi bildirimi var
             new_deals = [g for k, g in deals.items() if k not in (seen or [])]
             if new_deals:
                 seen = seen or []
@@ -290,7 +368,8 @@ class Store:
                     toast(f"İstek listende {len(new_deals)} oyun indirimde", ", ".join(f"{g['title']} %{g['pct']}" for g in top))
                 else:
                     for g in new_deals:
-                        toast(f"İstek listenden: {g['title']}", f"{g['offers'][0]['store']}: %{g['pct']} indirimle ${g['price']:.2f}")
+                        shop = g["offers"][0]["store"]
+                        toast(f"İstek listenden: {g['title']}", f"{shop} üzerinde şu an bedava." if g["free"] else f"{shop}: %{g['pct']} indirimle ${g['price']:.2f}")
             fresh = {k: g for k, g in current.items() if k not in (seen or [])}
             if not fresh:
                 return
@@ -306,6 +385,7 @@ class Store:
     def loop(self):
         while True:
             try:
+                self.installed = library.steam_appids(), library.epic_titles()
                 self.refresh()
             except Exception as e:
                 print("Yenileme hatası:", e, file=sys.stderr)
@@ -342,10 +422,6 @@ def toast(title, body):
         print("Bildirim gönderilemedi:", e, file=sys.stderr)
 
 
-def mark(g, wish, own):
-    return {**g, "wish": g["appid"] in wish, "owned": g["appid"] in own}
-
-
 SORTS = {
     # Büyük mağazaların bedavaları başta; az bilinenler "Bedava" sekmesinde.
     "onerilen": lambda g: (-(g["free"] and any(o["price"] == 0 and o["store"] in MAJOR for o in g["offers"])), -g["score"]),
@@ -357,9 +433,8 @@ SORTS = {
 }
 
 
-def query(games, p, acc=None):
-    acc = acc or {}
-    wish, own = set(acc.get("wishlist", [])), set(acc.get("owned", []))
+def query(games, p, me=None):
+    me = me or Me()
     def num(name, default):
         try:
             value = float(p[name])
@@ -368,11 +443,8 @@ def query(games, p, acc=None):
             return default
 
     view = p.get("view", "hepsi")
-    if view == "ids":
-        ids = set(p.get("ids", "").split(","))
-        rows = [g for g in games if g["id"] in ids]
-    elif view == "istek":
-        rows = [g for g in games if g["appid"] in wish and (g["pct"] > 0 or p.get("alldeals") == "1")]
+    if view == "istek":     # kalple eklenenler indirimde olmasa da görünür
+        rows = [g for g in games if me.fav(g) or g["appid"] in me.wish and g["pct"] > 0]
     elif view == "yakinda":
         now = time.time()
         rows = [{**g, "soon": True, "offers": sorted(g["offers"], key=lambda o: not pending(o, now))} for g in games if g["upcoming"]]
@@ -388,7 +460,7 @@ def query(games, p, acc=None):
     rows = [g for g in rows if g["pct"] >= min_pct and g["price"] <= max_price
             and (g["rating"] or 0) >= min_rating and (not genre or genre in g["genres"])
             and (dlc or view == "istek" or g["kind"] == "game")
-            and not (p.get("hideowned") == "1" and g["appid"] in own)]
+            and not (p.get("hideowned") == "1" and me.owned(g))]
     counts = {}
     for g in rows:
         for o in g["offers"]:
@@ -397,8 +469,10 @@ def query(games, p, acc=None):
     if stores:
         rows = [g for g in rows if any(o["store"] in stores for o in g["offers"])]
     rows.sort(key=SORTS.get(p.get("sort"), SORTS["onerilen"]))
+    if view == "istek":
+        rows.sort(key=lambda g: g["pct"] == 0)
     offset, limit = max(0, int(num("offset", 0))), min(120, max(1, int(num("limit", 48))))
-    return {"total": len(rows), "stores": counts, "games": [mark(g, wish, own) for g in rows[offset:offset + limit]]}
+    return {"total": len(rows), "stores": counts, "games": [me.mark(g) for g in rows[offset:offset + limit]]}
 
 
 DONE = """<!DOCTYPE html><html lang="tr"><meta charset="utf-8"><title>Ganimet</title>
@@ -442,7 +516,9 @@ class Handler(BaseHTTPRequestHandler):
         p = {k: v[0] for k, v in parse_qs(url.query).items()}
         try:
             if url.path == "/api/games":
-                return self.send(200, query(STORE.current(), p, STORE.account))
+                return self.send(200, query(STORE.current(), p, STORE.me()))
+            if url.path == "/api/hearts":
+                return self.send(200, STORE.favs)
             if url.path == "/api/status":
                 return self.send(200, self.status())
             if url.path == "/auth/steam":
@@ -461,7 +537,8 @@ class Handler(BaseHTTPRequestHandler):
                 rows, errors = sources.live_search(p.get("q", "")[:80]) if len(p.get("q", "")) > 1 else ([], [])
                 games = group_offers(rows, STORE.assets)
                 games.sort(key=lambda g: (norm(p["q"]) not in norm(g["title"]), -g["reviews"]) if p.get("q") else 0)
-                return self.send(200, {"games": [mark(g, set(STORE.account.get("wishlist", [])), set(STORE.account.get("owned", []))) for g in games[:40]], "errors": errors})
+                me = STORE.me()
+                return self.send(200, {"games": [me.mark(g) for g in games[:40]], "errors": errors})
             name = "index.html" if url.path == "/" else url.path.lstrip("/")
             file = (WEB / name).resolve()
             if file.parent == WEB and file.suffix in self.TYPES and file.is_file():
@@ -479,6 +556,15 @@ class Handler(BaseHTTPRequestHandler):
             if not STORE.busy:
                 threading.Thread(target=STORE.refresh, args=(True,), daemon=True).start()
             return self.send(202, {"ok": True})
+        if self.path in ("/api/hearts/add", "/api/hearts/remove"):
+            size = self.headers.get("Content-Length", "0")
+            try:
+                items = [{"id": f["id"], "title": str(f["title"])[:200], "appid": f["appid"] if type(f.get("appid")) is int else None}
+                         for f in json.loads(self.rfile.read(min(int(size), 1 << 20))) if re.fullmatch(r"[0-9a-f]{12}", f["id"])]
+            except (ValueError, KeyError, TypeError):
+                return self.send(400, {"error": "geçersiz istek"})
+            STORE.set_hearts(items, self.path.endswith("add"))
+            return self.send(200, STORE.favs)
         if self.path == "/api/account/logout":
             STORE.logout()
             return self.send(200, {"ok": True})
@@ -515,7 +601,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def status(self):
         live = [g for g in STORE.current() if not g["soon"] and g["pct"] > 0 and g["kind"] == "game"]
-        acc = STORE.account
+        acc, me = STORE.account, STORE.me()
         wish = set(acc.get("wishlist", []))
         genres = {}
         for g in live:
@@ -529,6 +615,7 @@ class Handler(BaseHTTPRequestHandler):
             "version": VERSION, "update": UPDATE["ready"], "updateState": UPDATE["state"], "updateChecked": UPDATE["checked"],
             "busy": sorted(STORE.busy), "errors": dict(STORE.errors), "rate": STORE.rate,
             "rev": STORE.rev, "updated": max(STORE.updated.values(), default=None),
+            "wish": query(STORE.games, {"view": "istek"}, me)["total"], "anyOwned": bool(me.own or me.titles),
             "total": len(live), "free": sum(g["free"] for g in live),
             "soon": sum(g["upcoming"] for g in STORE.games),
             "genres": sorted(genres, key=genres.get, reverse=True),
