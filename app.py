@@ -22,7 +22,7 @@ import account
 import library
 import sources
 
-VERSION = "1.5.1"
+VERSION = "1.5.2"
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
 # Paketlenmiş uygulama verisini kullanıcı klasöründe tutar; güncelleme silmesin.
@@ -64,11 +64,22 @@ def load(name, default):
         return default
 
 
+SAVING = threading.Lock()
+
+
 def save(name, value):
-    (DATA / name).parent.mkdir(parents=True, exist_ok=True)
-    tmp = DATA / (name + ".tmp")
-    tmp.write_text(json.dumps(value, ensure_ascii=False), "utf-8")
-    os.replace(tmp, DATA / name)
+    text = json.dumps(value, ensure_ascii=False)
+    with SAVING:
+        (DATA / name).parent.mkdir(parents=True, exist_ok=True)
+        tmp = DATA / (name + ".tmp")
+        for attempt in range(40):       # dosyayı o an okuyan biri (virüs tarayıcı gibi) varsa Windows izin vermez
+            try:
+                tmp.write_text(text, "utf-8")
+                return os.replace(tmp, DATA / name)
+            except PermissionError:
+                if attempt == 39:
+                    raise
+                time.sleep(0.05)
 
 
 def norm(title):
