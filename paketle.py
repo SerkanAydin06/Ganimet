@@ -1,5 +1,6 @@
 """dist/ içine uygulamayı, güncelleme paketini (zip) ve Ganimet-Kurulum.exe dosyasını üretir."""
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -32,6 +33,7 @@ if __name__ == "__main__":
         sys.exit(f"Etiket {sys.argv[1]}, uygulama sürümü ise {app.VERSION}")
     BUILD.mkdir(exist_ok=True)
     build("desktop.py", "Ganimet", "--add-data", f"{ROOT / 'web'};web", "--add-data", f"{ROOT / 'icon.ico'};.")
+    subprocess.run([str(DIST / "Ganimet" / "Ganimet.exe"), "--kontrol"], timeout=120, check=True)      # açılmayan paket yayınlanmasın
     package = shutil.make_archive(str(DIST / "Ganimet-windows"), "zip", DIST / "Ganimet")
     build("kurulum.py", "Ganimet-Kurulum", "--onefile", "--add-data", f"{package};.")
     print("Hazır:", app.VERSION, *(f"{p.name} {p.stat().st_size >> 20} MB" for p in DIST.glob("Ganimet-*")))

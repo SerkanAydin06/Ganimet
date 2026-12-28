@@ -27,7 +27,9 @@ Uygulama yeni sürümleri saatte bir denetler, kendisi indirir; açılışta ya 
 
 ## Geliştirme
 
-**Paketleme:** `paketle.bat`, uygulamayı ve kurulum dosyasını `dist` klasörüne üretir. Yayınlamak için `app.py` içindeki `VERSION` değerini artırıp aynı numarayla etiket gönder (`v1.2.3`); GitHub Actions gerisini yapar.
+**Paketleme:** `paketle.bat`, uygulamayı ve kurulum dosyasını `dist` klasörüne üretir. Yayınlamak için `app.py` içindeki `VERSION` değerini artırıp aynı numarayla etiket gönder (`v1.2.3`); GitHub Actions testleri çalıştırır, paketin açıldığını denetler ve yayınlar.
+
+**Testler:** `python -X utf8 tests/calistir.py`
 
 **Paketlemeden, tarayıcıda:** [Python 3](https://www.python.org/downloads/) kuruluysa `baslat.bat` dosyasına çift tıkla. Sayfa `http://127.0.0.1:8787` adresinde açılır. Kapatmak için `durdur.bat` dosyasını çalıştır.
 
@@ -59,3 +61,4 @@ Bu proje adı geçen mağazalarla bağlantılı değildir.
 | `account.py` | Steam girişi ve istek listesi |
 | `library.py` | Bilgisayarda kurulu oyunlar |
 | `web/` | Arayüz |
+| `tests/` | Testler; internete çıkmaz, kullanıcı verisine dokunmaz |

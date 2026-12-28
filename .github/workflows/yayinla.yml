@@ -18,6 +18,7 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install -r requirements.txt
+      - run: python -X utf8 tests/calistir.py
       - run: python -X utf8 paketle.py "$env:GITHUB_REF_NAME"
       - name: Yayını oluştur
         env:

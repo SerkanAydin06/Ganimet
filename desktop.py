@@ -223,7 +223,34 @@ class Bridge:
         webbrowser.open(ADDRESS + "/auth/steam")     # şifre, adresi görünen gerçek tarayıcıda girilsin
 
 
+def self_test():
+    """Paket sağlam mı: pencere, tepsi ve sunucu parçaları yükleniyor ve sayfa geliyor mu. Kullanıcı verisine dokunmaz."""
+    import tempfile
+    import pystray
+    import webview.platforms.winforms
+    from PIL import Image
+    with tempfile.TemporaryDirectory() as folder:
+        app.DATA = app.Path(folder)
+        Image.open(ICON).load()
+        app.STORE = app.Store()
+        server = app.Server(("127.0.0.1", 0), app.Handler)
+        app.ARGS.port = server.server_port
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        for path in ("/", "/app.js", "/style.css", "/icon.svg", "/api/status", "/api/games?view=takvim"):
+            with urllib.request.urlopen(f"http://127.0.0.1:{server.server_port}{path}", timeout=10) as r:
+                if r.status != 200 or not r.read():
+                    raise RuntimeError(path)
+        server.shutdown()
+
+
 def main():
+    if "--kontrol" in sys.argv:
+        code = 1
+        try:
+            self_test()
+            code = 0
+        finally:        # penceresiz exe hata kutusu açıp beklemesin
+            os._exit(code)
     app.DATA.mkdir(parents=True, exist_ok=True)
     if sys.stdout is None:
         log = app.DATA / "log.txt"

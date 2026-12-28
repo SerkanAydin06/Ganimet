@@ -22,7 +22,7 @@ import account
 import library
 import sources
 
-VERSION = "1.6.0"
+VERSION = "1.6.1"
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
 # Paketlenmiş uygulama verisini kullanıcı klasöründe tutar; güncelleme silmesin.
@@ -56,14 +56,20 @@ BLOCK_PAUSE = 20 * 60   # 429 sonrası en az bekleme
 LOW_KEEP = 24 * 3600     # en düşük fiyat bilgisini saklama süresi
 SETTINGS = {"free": True, "wish": True, "remind": 3}     # bildirimler; remind: bitmeden kaç saat önce, 0 kapalı
 REMIND_HOURS = (0, 1, 3, 12, 24)
+STALE = 3 * 86400       # bu kadar süredir yenilenemeyen kaynağın fiyatları gösterilmez
+SEEN_KEEP = 21 * 86400  # kampanya biteli bu kadar olduysa yeniden gelince yine bildirilir
+KEEP = {"favs.json", "claims.json", "settings.json"}    # yeniden oluşturulamayanlar; yedeğiyle birlikte yazılır
 RETRY_AFTER = 10 * 60   # hata veren kaynağı yeniden deneme
 
 
 def load(name, default):
     try:
         return json.loads((DATA / name).read_text("utf-8"))
-    except (OSError, ValueError):
+    except OSError:
         return default
+    except ValueError:      # elektrik kesilmesi gibi bir nedenle bozulmuş
+        print("Bozuk dosya:", name, file=sys.stderr)
+        return load(name + ".yedek", default) if name in KEEP else default
 
 
 SAVING = threading.Lock()
@@ -71,12 +77,17 @@ SAVING = threading.Lock()
 
 def save(name, value):
     text = json.dumps(value, ensure_ascii=False)
+    if name in KEEP:
+        save(name + ".yedek", value)
     with SAVING:
         (DATA / name).parent.mkdir(parents=True, exist_ok=True)
         tmp = DATA / (name + ".tmp")
         for attempt in range(40):       # dosyayı o an okuyan biri (virüs tarayıcı gibi) varsa Windows izin vermez
             try:
-                tmp.write_text(text, "utf-8")
+                with open(tmp, "w", encoding="utf-8") as f:
+                    f.write(text)
+                    f.flush()
+                    os.fsync(f.fileno())
                 return os.replace(tmp, DATA / name)
             except PermissionError:
                 if attempt == 39:
@@ -222,9 +233,9 @@ class Store:
 
     def rebuild(self):
         with self.lock:
-            offers = [o for rows in self.offers.values() for o in rows]
-            self.games = group_offers(offers, self.assets)
             now = time.time()
+            offers = [o for name, rows in self.offers.items() if now - self.updated.get(name, now) < STALE for o in rows]
+            self.games = group_offers(offers, self.assets)
             times = (parse_time(o[k]) for o in offers for k in ("start", "end") if o[k])
             self.next_change = min((t for t in times if t and t > now), default=math.inf)
             self.rev += 1
@@ -373,14 +384,20 @@ class Store:
             save("lows.json", self.lows)
         return low
 
+    @staticmethod
+    def seen():
+        """Bildirilenler: anahtar -> son görüldüğü an; hiç bildirim yapılmadıysa None."""
+        raw = load("seen.json", None)
+        return dict.fromkeys(raw, time.time()) if isinstance(raw, list) else raw     # 1.6.0 ve öncesi liste tutuyordu
+
     def mute(self, fresh):
         """Kalplenirken zaten görünen indirim için ayrıca bildirim gitmesin."""
         with self.notify_lock:
             me = self.me()
             keys = {me.key(g) for g in self.games if g["id"] in fresh and me.due(g)}
-            seen = load("seen.json", None)
+            seen = self.seen()
             if keys and seen is not None:
-                save("seen.json", sorted(set(seen) | keys))
+                save("seen.json", {**seen, **dict.fromkeys(keys, time.time())})
 
     def sync_hearts(self, fresh):
         self.mute(fresh)
@@ -440,18 +457,20 @@ class Store:
         say_free = toast if self.settings["free"] else lambda *a: None      # kapalıyken de görüldü sayılır, açınca birikmez
         say_wish = toast if self.settings["wish"] else lambda *a: None
         with self.notify_lock:
-            seen = load("seen.json", None)
+            seen = self.seen()
             current = {f"{g['id']}:{o['store']}": g for g in self.games
                        if g["free"] and not g["soon"] and g["kind"] == "game"
                        for o in g["offers"] if o["price"] == 0 and o["store"] not in QUIET_STORES}
             me = self.me()
             deals = {me.key(g): g for g in self.games if me.due(g)}
             current = {k: g for k, g in current.items() if not me.wants(g) and not me.claimed(g)}     # bunların kendi bildirimi var
-            new_deals = [g for k, g in deals.items() if k not in (seen or [])]
+            now, seen = time.time(), seen or {}
+            new_deals = [g for k, g in deals.items() if k not in seen]
+            fresh = {k: g for k, g in current.items() if k not in seen}
+            active = dict.fromkeys([*deals, *current], now)
+            if active or seen:
+                save("seen.json", {k: t for k, t in seen.items() if now - t < SEEN_KEEP} | active)
             if new_deals:
-                seen = seen or []
-                save("seen.json", sorted(set(seen) | set(deals)))
-                seen = load("seen.json", seen)
                 if len(new_deals) > 3:
                     top = sorted(new_deals, key=lambda g: -g["pct"])[:3]
                     say_wish(f"İstek listende {len(new_deals)} oyun ucuzladı", ", ".join(f"{g['title']} ${g['price']:.2f}" for g in top))
@@ -465,10 +484,8 @@ class Store:
                             say_wish(f"Hedef fiyata indi: {g['title']}", f"{shop}: ${g['price']:.2f}{us}. Hedefin ${goal:.2f} idi.")
                         else:
                             say_wish(f"İstek listenden: {g['title']}", f"{shop}: %{g['pct']} indirimle ${g['price']:.2f}{us}")
-            fresh = {k: g for k, g in current.items() if k not in (seen or [])}
             if not fresh:
                 return
-            save("seen.json", sorted(set(seen or []) | set(current)))
             games = list({g["id"]: g for g in fresh.values()}.values())
             if len(games) > 3:
                 say_free(f"{len(games)} bedava oyun var", ", ".join(g["title"] for g in games[:4]))
@@ -481,7 +498,7 @@ class Store:
         """Alınmamış bedava oyunları bitmeden haber verir; bitiş saati bilinmiyorsa son gün 10.00'dan sonra."""
         hours = self.settings["remind"]
         with self.notify_lock:
-            seen = load("seen.json", None)
+            seen = self.seen()
             if not hours or seen is None:
                 return
             me, now, today, due = self.me(), time.time(), datetime.now(), {}
@@ -498,7 +515,7 @@ class Store:
                             due[key] = (g, o, left)
             if not due:
                 return
-            save("seen.json", sorted(set(seen) | set(due)))
+            save("seen.json", {**seen, **dict.fromkeys(due, now)})
             if len(due) > 3:
                 toast(f"{len(due)} bedava oyunun süresi doluyor", ", ".join(g["title"] for g, _, _ in list(due.values())[:4]))
                 return

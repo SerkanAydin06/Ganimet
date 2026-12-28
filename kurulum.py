@@ -26,6 +26,33 @@ def say(text, icon):
     ctypes.windll.user32.MessageBoxW(None, text, "Ganimet Kurulum", icon)
 
 
+def patiently(fn, seconds=15):
+    """Dosyaları o an kullanan biri (kapanan uygulama, virüs tarayıcı) varsa bekler."""
+    end = time.time() + seconds
+    while True:
+        try:
+            return fn()
+        except OSError:
+            if time.time() > end:
+                raise
+            time.sleep(0.5)
+
+
+def swap(staging, target):
+    """Yeni klasörü yerine koyar; olmazsa eskisini geri getirir."""
+    old = target.with_name("Ganimet.eski")
+    had = target.exists()
+    if had:
+        shutil.rmtree(old, ignore_errors=True)
+        patiently(lambda: target.rename(old))
+    try:
+        patiently(lambda: staging.rename(target))
+    except OSError:
+        if had:
+            patiently(lambda: old.rename(target))
+        raise
+
+
 def main():
     quiet = "--sessiz" in sys.argv
     try:        # açık Ganimet varsa kapat
@@ -38,18 +65,7 @@ def main():
     shutil.rmtree(staging, ignore_errors=True)
     with zipfile.ZipFile(PACKAGE) as z:
         z.extractall(staging)
-    for attempt in range(20):       # eski dosyaların serbest kalmasını bekle
-        try:
-            if TARGET.exists():
-                old = TARGET.with_name("Ganimet.eski")
-                shutil.rmtree(old, ignore_errors=True)
-                TARGET.rename(old)
-            break
-        except OSError:
-            if attempt == 19:
-                raise
-            time.sleep(0.5)
-    staging.rename(TARGET)
+    swap(staging, TARGET)
     exe = TARGET / "Ganimet.exe"
     env = {**os.environ, "GANIMET_EXE": str(exe), "PYINSTALLER_RESET_ENVIRONMENT": "1"}
     subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", SHORTCUTS], env=env, creationflags=0x08000000, timeout=60, check=True)
