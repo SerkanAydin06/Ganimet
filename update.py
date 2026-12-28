@@ -60,13 +60,14 @@ def fetch():
         return None
     last = app.load("update.json", {})      # kurulamayan sürümü sürekli deneme
     if last.get("version") == version and time.time() - last.get("at", 0) < RETRY:
-        return None
+        raise RuntimeError(f"{version} kurulamadı, daha sonra yeniden denenecek")
     asset = next((a for a in rel["assets"] if a["name"] == ASSET), None)
     if not asset or not asset["browser_download_url"].startswith(DOWNLOADS):
         return None
     kind, _, digest = (asset.get("digest") or "").partition(":")
     if kind != "sha256" or not digest:
         raise RuntimeError("yayında sha256 özeti yok")
+    app.UPDATE["state"] = "downloading"
     shutil.rmtree(WORK, ignore_errors=True)
     WORK.mkdir(parents=True, exist_ok=True)
     package, sha = WORK / ASSET, hashlib.sha256()

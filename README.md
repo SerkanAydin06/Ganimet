@@ -18,7 +18,7 @@ Windows 11 ile denendi.
 
 [**Ganimet-Kurulum.exe dosyasını indir**](https://github.com/SerkanAydin06/Ganimet/releases/latest/download/Ganimet-Kurulum.exe) ve çalıştır. Yönetici izni ya da başka bir program gerekmez. Dosya dijital olarak imzalı olmadığı için Windows uyarı gösterebilir.
 
-Uygulama yeni sürümleri kendisi indirir ve pencere kapalıyken kurar. Windows ile birlikte başlar; bunu tepsi simgesinin menüsünden kapatabilirsin.
+Uygulama yeni sürümleri saatte bir denetler, kendisi indirir ve pencere kapalıyken kurar. Kullandığın sürüm ve güncel olup olmadığı sol altta yazar. Windows ile birlikte başlar; bunu tepsi simgesinin menüsünden kapatabilirsin.
 
 ## Geliştirme
 

@@ -246,9 +246,9 @@ async function poll() {
       + (errors.length ? `. Yanıt vermeyen kaynak: ${errors.join(", ")}` : "");
     drawAccount();
     $("#ver").hidden = false;
-    $("#ver small").textContent = "Sürüm " + status.version;
+    drawVersion();
     $("#update").hidden = !status.update;
-    if (!$("#update").disabled) $("#update").textContent = `${status.update} sürümüne güncelle`;
+    if (!$("#update").disabled) $("#update").textContent = `Güncelle (${status.update})`;
     const n = { istek: status.account ? status.account.deals : "", hepsi: status.total, bedava: status.free, yakinda: status.soon };
     for (const k in n) $(`[data-view=${k}] b`).textContent = n[k] === "" ? "" : nf.format(n[k]);
     if (genres !== (genres = status.genres.join())) $("#genres").innerHTML = '<button data-v="">Hepsi</button>' + status.genres.map(x => `<button data-v="${esc(x)}">${esc(x)}</button>`).join("");
@@ -262,7 +262,17 @@ async function poll() {
     }
   } catch { lastUpdate = null; $("#refresh").className = "refresh warn"; $("#refresh span").textContent = "Bağlantı yok"; }
   clearTimeout(polling);
-  polling = setTimeout(poll, status?.busy.length ? 3000 : document.documentElement.classList.contains("app") && !status?.account ? 5000 : 20000);
+  polling = setTimeout(poll, ["checking", "downloading"].includes(status?.updateState) ? 1200 : status?.busy.length ? 3000 : document.documentElement.classList.contains("app") && !status?.account ? 5000 : 20000);
+}
+
+function drawVersion() {
+  const s = status.updateState, at = status.updateChecked && new Date(status.updateChecked * 1000).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" });
+  const text = status.update ? `${status.update} kurulmaya hazır` : { checking: "Denetleniyor…", downloading: "Yeni sürüm indiriliyor…",
+    current: `Güncel, son denetim ${at}`, error: "Denetlenemedi, yeniden dene" }[s] || "";
+  $("#check b").textContent = "Sürüm " + status.version;
+  if ($("#check small").textContent !== text) $("#check small").textContent = text;
+  $("#check").className = status.update ? "new" : s || "";
+  $("#check").title = [`Sürüm ${status.version}`, text, "Denetlemek için tıkla"].filter(Boolean).join(". ");
 }
 
 // ---------------------------------------------------------------- hesap
@@ -335,6 +345,7 @@ document.addEventListener("click", e => {
     t.textContent = "Yeniden başlatılıyor…";
     api("/api/update", { method: "POST" }).catch(() => { t.disabled = false; });
   }
+  else if (t.id === "check") api("/api/update/check", { method: "POST" }).then(poll).catch(() => {});
   else if (t.id === "openFilters") $("#filters").classList.toggle("open");
   else if (t.id === "clear") { state.stores.clear(); Object.assign(state, { pct: "", max: "", rating: "", genre: "", q: "" }); $("#q").value = ""; drawStage(); update(); }
 });

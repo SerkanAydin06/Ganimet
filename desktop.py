@@ -16,7 +16,7 @@ ADDRESS = f"http://127.0.0.1:{app.PORT}"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 FROZEN = getattr(sys, "frozen", False)
 ICON = app.ROOT / "icon.ico"
-UPDATE_EVERY = 3 * 3600
+UPDATE_EVERY = 3600
 CAPTION = {"dark": (0x11141F, 0xF4F2EC), "light": (0xECEEF3, 0x171B29)}
 
 
@@ -88,6 +88,9 @@ class Desktop:
         self.window.events.shown += lambda: self.paint(self.prefs.get("theme", "dark"))
         app.HOOKS["show"], app.HOOKS["quit"] = self.show, self.quit
         app.HOOKS["update"] = self.update
+        self.check = threading.Event()
+        if FROZEN:
+            app.HOOKS["check"] = self.request_check
         item = pystray.MenuItem
         self.tray = pystray.Icon("Ganimet", Image.open(ICON), "Ganimet", pystray.Menu(
             item("Ganimet’i aç", lambda: self.show(), default=True),
@@ -109,18 +112,39 @@ class Desktop:
         """Yeni sürümü sessizce indirir; pencere kapalıyken kendiliğinden kurar."""
         time.sleep(8)
         update.cleanup()
+        self.tell_updated()
         checked = 0
         while not self.quitting:
-            if not app.UPDATE["ready"] and time.time() - checked > UPDATE_EVERY:
+            asked = self.check.is_set()
+            self.check.clear()
+            if not app.UPDATE["ready"] and (asked or time.time() - checked > UPDATE_EVERY):
                 checked = time.time()
+                app.UPDATE["state"] = "checking"
                 try:
                     app.UPDATE["ready"] = update.fetch()
+                    app.UPDATE["state"] = "current"
                 except Exception as e:
+                    app.UPDATE["state"] = "error"
                     print("Güncelleme denetlenemedi:", e, file=sys.stderr)
+                app.UPDATE["checked"] = time.time()
             if app.UPDATE["ready"] and not self.visible:
                 self.update()
                 return
-            time.sleep(5)
+            self.check.wait(5)
+
+    def request_check(self):
+        if not app.UPDATE["ready"]:
+            app.UPDATE["state"] = "checking"
+        self.check.set()
+
+    def tell_updated(self):
+        """Güncellemeden sonraki ilk açılışta bir kez haber verir."""
+        if self.prefs.get("version") == app.VERSION:
+            return
+        self.prefs["version"] = app.VERSION
+        app.save("window.json", self.prefs)
+        if app.load("update.json", {}).get("version") == app.VERSION:
+            app.toast("Ganimet güncellendi", f"Artık {app.VERSION} sürümünü kullanıyorsun.")
 
     def update(self):
         if self.quitting or not update.staged():

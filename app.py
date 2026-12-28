@@ -21,7 +21,7 @@ from urllib.parse import parse_qs, urlparse
 import account
 import sources
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
 # Paketlenmiş uygulama verisini kullanıcı klasöründe tutar; güncelleme silmesin.
@@ -504,6 +504,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send(202, {"ok": True})
             threading.Thread(target=HOOKS["update"], daemon=True).start()
             return None
+        if self.path == "/api/update/check" and "check" in HOOKS:
+            HOOKS["check"]()
+            return self.send(202, {"ok": True})
         if self.path == "/api/quit":
             self.send(200, {"ok": True})
             threading.Thread(target=HOOKS.get("quit", self.server.shutdown), daemon=True).start()
@@ -523,7 +526,7 @@ class Handler(BaseHTTPRequestHandler):
                 "name": acc["name"], "avatar": acc["avatar"], "synced": acc.get("synced"), "problem": acc.get("problem"),
                 "wishlist": len(wish), "owned": len(acc.get("owned", [])), "hasKey": bool(acc.get("key")),
                 "deals": sum(g["appid"] in wish and g["pct"] > 0 for g in STORE.games)},
-            "version": VERSION, "update": UPDATE["ready"],
+            "version": VERSION, "update": UPDATE["ready"], "updateState": UPDATE["state"], "updateChecked": UPDATE["checked"],
             "busy": sorted(STORE.busy), "errors": dict(STORE.errors), "rate": STORE.rate,
             "rev": STORE.rev, "updated": max(STORE.updated.values(), default=None),
             "total": len(live), "free": sum(g["free"] for g in live),
@@ -552,7 +555,8 @@ def start(port, notify=True, desktop=False):
 
 ARGS = argparse.Namespace(port=PORT, notify=False, desktop=False)
 HOOKS = {}      # masaüstü penceresi "show", "quit" ve "update" işlevlerini buraya koyar
-UPDATE = {"ready": None}    # indirilmiş, kurulmayı bekleyen sürüm
+# ready: kurulmayı bekleyen sürüm; state: checking, downloading, current, error; checked: son denetim
+UPDATE = {"ready": None, "state": None, "checked": None}
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
