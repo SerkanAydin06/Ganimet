@@ -5,7 +5,7 @@ const nf = new Intl.NumberFormat("tr-TR");
 const HEART = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16.5S3.5 12.7 3.5 8.2A3.6 3.6 0 0 1 10 6a3.6 3.6 0 0 1 6.5 2.2c0 4.500-6.500 8.300-6.500 8.300z"/></svg>';
 
 const PAGE = 48;
-const state = { view: "hepsi", stores: new Set(), pct: "", max: "", rating: "", genre: "", dlc: false, hideowned: false, sort: "onerilen", q: "" };
+const state = { view: "hepsi", stores: new Set(), pct: "", max: "", rating: "", genre: "", tr: "", dlc: false, hideowned: false, sort: "onerilen", q: "" };
 let claims = {}, settings = null;           // "Aldım" denen oyunlar ve ayarlar da sunucuda
 let favs = {}, heartApps = new Set();       // kalpler sunucuda durur: id -> {title, appid}
 let cur = localStorage.cur || "USD", rate = null, status = null, lastUpdate = null;
@@ -76,7 +76,7 @@ function card(g) {
 // ---------------------------------------------------------------- liste
 function params(extra) {
   const p = new URLSearchParams({ view: state.view, sort: state.sort, limit: PAGE, ...extra });
-  for (const k of ["pct", "max", "rating", "genre", "q"]) if (state[k]) p.set(k, state[k]);
+  for (const k of ["pct", "max", "rating", "genre", "tr", "q"]) if (state[k]) p.set(k, state[k]);
   if (state.stores.size) p.set("stores", [...state.stores].join("|"));
   if (state.dlc) p.set("dlc", "1");
   if (state.hideowned) p.set("hideowned", "1");
@@ -167,7 +167,7 @@ function drawEmpty(r) {
     else message("Bu aramaya uyan fırsat yok", state.q ? "İndirimde olmayan sonuçlar aşağıda listelenir." : "Filtreleri gevşetmeyi dene.");
   }
 }
-const filtered = () => !!(state.stores.size || state.pct || state.max || state.rating || state.genre || state.q);
+const filtered = () => !!(state.stores.size || state.pct || state.max || state.rating || state.genre || state.tr || state.q);
 
 async function live(mine) {
   const box = $("#live");
@@ -242,7 +242,7 @@ function detail(id) {
   const g = known.get(id), d = $("#detail");
   if (!g) return;
   open = id;
-  const facts = [ratingHtml(g) && `${ratingHtml(g)} (${nf.format(g.reviews)} inceleme)`, g.year, g.genres.map(esc).join(", ")].filter(Boolean);
+  const facts = [ratingHtml(g) && `${ratingHtml(g)} (${nf.format(g.reviews)} inceleme)`, g.year, g.genres.map(esc).join(", "), g.tr === 2 ? "Türkçe seslendirme" : g.tr === 1 ? "Türkçe destekli" : g.tr === 0 && "Türkçe yok"].filter(Boolean);
   const row = o => {
     const free = !o.price && o.pct === 100, when = o.start && new Date(o.start) > Date.now() ? startText(o) + " itibarıyla" : "";
     const info = [when, !when && o.end && (o.endExact ? "Bitiş " + new Date(o.end).toLocaleString("tr-TR", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }) : left(o)),
@@ -602,7 +602,7 @@ document.addEventListener("click", e => {
   }
   else if (t.id === "check") api("/api/update/check", { method: "POST" }).then(poll).catch(() => {});
   else if (t.id === "openFilters") $("#filters").classList.toggle("open");
-  else if (t.id === "clear") { state.stores.clear(); Object.assign(state, { pct: "", max: "", rating: "", genre: "", q: "" }); $("#q").value = ""; drawStage(); update(); }
+  else if (t.id === "clear") { state.stores.clear(); Object.assign(state, { pct: "", max: "", rating: "", genre: "", tr: "", q: "" }); $("#q").value = ""; drawStage(); update(); }
 });
 $("#detail").addEventListener("close", () => {
   $("#detail video")?.pause(); $("#detail video")?.remove();      // pencere kapanınca ses sürmesin

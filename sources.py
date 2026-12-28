@@ -18,6 +18,7 @@ UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Ganimet/1.0"
 STEAM_PARTS = 5           # dilim sayısı
 STEAM_SLICE = 20          # dilim başına sayfa, sayfa başına 100 oyun
 GOG_MAX_PAGES = 80
+TURKISH = 21              # Steam'in dil numarası
 CHEAPSHARK_PAGES = {"25": 18}   # Epic'ten daha çok al
 CHEAPSHARK_DEFAULT_PAGES = 3
 # Steam (1) ve GOG (7) doğrudan kendi kaynağından geliyor.
@@ -69,6 +70,7 @@ def offer(title, store, price, base, url, **extra):
         "pct": pct, "url": url, "kind": "game", "img": "", "hero": "", "appid": None,
         "rating": None, "reviews": 0, "year": None, "genres": [], "end": None,
         "endExact": False, "start": None, "desc": "", "official": True, "region": "TR",
+        "tr": None,     # Türkçe: 0 yok, 1 yazı, 2 seslendirme de var, None bilinmiyor
     }
     o.update(extra)
     return o
@@ -138,14 +140,14 @@ def steam_free():
 
 
 def steam_assets(appids):
-    """appid -> {img, hero}; yeni oyunların görselleri yalnızca bu servisten bulunuyor."""
+    """appid -> {img, hero, tr, at}; yeni oyunların görselleri yalnızca bu servisten bulunuyor."""
     appids = list(appids)
     chunks = [appids[i:i + 100] for i in range(0, len(appids), 100)]
 
     def one(ids):
         q = {"ids": [{"appid": i} for i in ids],
              "context": {"language": "english", "country_code": "TR"},
-             "data_request": {"include_assets": True}}
+             "data_request": {"include_assets": True, "include_supported_languages": True}}
         try:
             r = fetch("https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json="
                       + urllib.parse.quote(json.dumps(q)))
@@ -159,9 +161,12 @@ def steam_assets(appids):
             if not fmt:
                 continue
             link = lambda f: "https://shared.fastly.steamstatic.com/store_item_assets/" + fmt.replace("${FILENAME}", f) if f else ""
+            langs = it.get("supported_languages")
+            tr = next((x for x in langs or [] if x.get("elanguage") == TURKISH), None)
             found[str(it.get("appid"))] = {
                 "img": link(a.get("header")),
                 "hero": link(a.get("library_hero") or a.get("main_capsule")),
+                "tr": 2 if tr and tr.get("full_audio") else 1 if tr else 0 if langs else None, "at": int(time.time()),
             }
         return found
 
@@ -180,7 +185,8 @@ def _gog_url(params):
     return "https://catalog.gog.com/v1/catalog?" + urllib.parse.urlencode(q)
 
 
-def _gog_products(products):
+def _gog_products(products, turkish=None):
+    """turkish: Türkçe destekli ürünlerin numaraları; bilinmiyorsa None."""
     out = []
     for p in products:
         pr = p.get("price") or {}
@@ -201,22 +207,38 @@ def _gog_products(products):
                          hero=p.get("galaxyBackgroundImage") or "",
                          rating=(p.get("reviewsRating") or 0) * 2 or None,
                          reviews=p.get("reviewsCount") or 0,
-                         year=int(rel) if rel.isdigit() else None, genres=genres))
+                         year=int(rel) if rel.isdigit() else None, genres=genres,
+                         tr=None if turkish is None else int(p["id"] in turkish)))
     return out
+
+
+def _gog_turkish(params):
+    """İndirimdeki Türkçe destekli ürünlerin numaraları; eksik okunursa None."""
+    ids, page = set(), 1
+    try:
+        while True:
+            r = fetch(_gog_url({**params, "languages": "in:tr", "page": page}))
+            ids |= {p["id"] for p in r["products"]}
+            if page >= min(r["pages"], GOG_MAX_PAGES):
+                return ids or None
+            page += 1
+    except Exception as e:
+        skipped("GOG Türkçe listesi", e)
+        return None
 
 
 def gog_deals():
     params = {"order": "desc:trending", "discounted": "eq:true"}
-    first = fetch(_gog_url({**params, "page": 1}))
+    first, turkish = fetch(_gog_url({**params, "page": 1})), _gog_turkish(params)
 
     def page(i):
         try:
-            return _gog_products(fetch(_gog_url({**params, "page": i}))["products"])
+            return _gog_products(fetch(_gog_url({**params, "page": i}))["products"], turkish)
         except Exception as e:
             skipped(f"GOG sayfa {i}", e)
             return []
 
-    out = _gog_products(first["products"])
+    out = _gog_products(first["products"], turkish)
     with ThreadPoolExecutor(4) as ex:
         for rows in ex.map(page, range(2, min(first["pages"], GOG_MAX_PAGES) + 1)):
             out += rows

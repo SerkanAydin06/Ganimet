@@ -1,4 +1,6 @@
 """dist/ içine uygulamayı, güncelleme paketini (zip) ve Ganimet-Kurulum.exe dosyasını üretir."""
+import hashlib
+import json
 import shutil
 import subprocess
 import sys
@@ -35,5 +37,7 @@ if __name__ == "__main__":
     build("desktop.py", "Ganimet", "--add-data", f"{ROOT / 'web'};web", "--add-data", f"{ROOT / 'icon.ico'};.")
     subprocess.run([str(DIST / "Ganimet" / "Ganimet.exe"), "--kontrol"], timeout=120, check=True)      # açılmayan paket yayınlanmasın
     package = shutil.make_archive(str(DIST / "Ganimet-windows"), "zip", DIST / "Ganimet")
+    digest = hashlib.sha256(Path(package).read_bytes()).hexdigest()
+    (DIST / "surum.json").write_text(json.dumps({"version": app.VERSION, "sha256": digest}), "utf-8")      # güncelleme denetimi bunu okur
     build("kurulum.py", "Ganimet-Kurulum", "--onefile", "--add-data", f"{package};.")
     print("Hazır:", app.VERSION, *(f"{p.name} {p.stat().st_size >> 20} MB" for p in DIST.glob("Ganimet-*")))

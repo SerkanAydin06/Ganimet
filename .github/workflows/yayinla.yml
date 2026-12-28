@@ -26,6 +26,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: >
-          gh release create "$env:GITHUB_REF_NAME" dist/Ganimet-Kurulum.exe dist/Ganimet-windows.zip
+          gh release create "$env:GITHUB_REF_NAME" dist/Ganimet-Kurulum.exe dist/Ganimet-windows.zip dist/surum.json
           --verify-tag --title "Ganimet $env:GITHUB_REF_NAME"
           --notes "Kurmak için Ganimet-Kurulum.exe dosyasını indirip çalıştır. Kurulu uygulama kendini günceller."

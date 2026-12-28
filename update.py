@@ -22,6 +22,7 @@ import sources
 
 REPO = "SerkanAydin06/Ganimet"
 ASSET = "Ganimet-windows.zip"
+INFO = "surum.json"        # paketle.py yazar: {version, sha256}
 DOWNLOADS = f"https://github.com/{REPO}/releases/download/"
 WORK = app.DATA / "update"
 RETRY = 24 * 3600
@@ -45,38 +46,51 @@ def staged():
     return None
 
 
-def fetch():
-    """Yeni sürüm varsa indirip hazırlar; hazır sürümün numarasını döndürür."""
-    if staged():
-        return staged()
+def latest():
+    """Son yayın: (sürüm, zip adresi, sha256). Yayın yoksa None."""
+    try:        # yayınla gelen küçük dosya; GitHub'ın saatlik sorgu sınırına takılmaz
+        info = sources.fetch(f"https://github.com/{REPO}/releases/latest/download/{INFO}", 0)
+        version, digest = info["version"], info["sha256"]
+        if parse(version) and re.fullmatch(r"[0-9a-f]{64}", digest):
+            return version, f"{DOWNLOADS}v{version}/{ASSET}", digest
+    except Exception as e:
+        print("Sürüm dosyası okunamadı, GitHub'a soruluyor:", e, file=sys.stderr)
     try:
         rel = sources.fetch(f"https://api.github.com/repos/{REPO}/releases/latest", 0)
     except urllib.error.HTTPError as e:
         if e.code == 404:       # yayın yok
             return None
         raise
-    version = rel["tag_name"].lstrip("v")
-    if not newer(version):
-        return None
-    last = app.load("update.json", {})      # kurulamayan sürümü sürekli deneme
-    if last.get("version") == version and time.time() - last.get("at", 0) < RETRY:
-        raise RuntimeError(f"{version} kurulamadı, daha sonra yeniden denenecek")
     asset = next((a for a in rel["assets"] if a["name"] == ASSET), None)
     if not asset or not asset["browser_download_url"].startswith(DOWNLOADS):
         return None
     kind, _, digest = (asset.get("digest") or "").partition(":")
     if kind != "sha256" or not digest:
         raise RuntimeError("yayında sha256 özeti yok")
+    return rel["tag_name"].lstrip("v"), asset["browser_download_url"], digest.lower()
+
+
+def fetch():
+    """Yeni sürüm varsa indirip hazırlar; hazır sürümün numarasını döndürür."""
+    if staged():
+        return staged()
+    found = latest()
+    if not found or not newer(found[0]):
+        return None
+    version, url, digest = found
+    last = app.load("update.json", {})      # kurulamayan sürümü sürekli deneme
+    if last.get("version") == version and time.time() - last.get("at", 0) < RETRY:
+        raise RuntimeError(f"{version} kurulamadı, daha sonra yeniden denenecek")
     app.UPDATE["state"] = "downloading"
     shutil.rmtree(WORK, ignore_errors=True)
     WORK.mkdir(parents=True, exist_ok=True)
     package, sha = WORK / ASSET, hashlib.sha256()
-    req = urllib.request.Request(asset["browser_download_url"], headers={"User-Agent": sources.UA})
+    req = urllib.request.Request(url, headers={"User-Agent": sources.UA})
     with urllib.request.urlopen(req, timeout=60) as r, open(package, "wb") as f:
         while chunk := r.read(1 << 16):
             sha.update(chunk)
             f.write(chunk)
-    if sha.hexdigest() != digest.lower():
+    if sha.hexdigest() != digest:
         package.unlink()
         raise RuntimeError("indirilen dosya doğrulanamadı")
     with zipfile.ZipFile(package) as z:

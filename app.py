@@ -22,7 +22,7 @@ import account
 import library
 import sources
 
-VERSION = "1.7.2"
+VERSION = "1.8.0"
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
 # Paketlenmiş uygulama verisini kullanıcı klasöründe tutar; güncelleme silmesin.
@@ -53,6 +53,7 @@ SOURCES[WISHLIST] = (lambda: STORE.sync_account(), 3600)
 HEARTS = "Kalpler"      # kalple eklenen oyunların güncel Steam fiyatı
 SOURCES[HEARTS] = (lambda: account.wishlist_offers(STORE.heart_appids()), 3600)
 BLOCK_PAUSE = 20 * 60   # 429 sonrası en az bekleme
+ASSET_KEEP = 30 * 86400  # görsel ve dil bilgisini tazeleme aralığı
 LOW_KEEP = 24 * 3600     # en düşük fiyat bilgisini saklama süresi
 SETTINGS = {"free": True, "wish": True, "remind": 3}     # bildirimler; remind: bitmeden kaç saat önce, 0 kapalı
 REMIND_HOURS = (0, 1, 3, 12, 24)
@@ -162,12 +163,14 @@ def group_offers(offers, assets):
             g = groups[key] = {
                 "id": hashlib.sha1(key.encode()).hexdigest()[:12], "title": o["title"], "kind": o["kind"],
                 "appid": None, "img": "", "thumb": "", "hero": "", "rating": None, "reviews": 0,
-                "year": None, "genres": [], "desc": "", "offers": {},
+                "year": None, "genres": [], "desc": "", "tr": None, "offers": {},
             }
         for f in ("appid", "hero", "year", "genres", "desc"):
             g[f] = g[f] or o[f]
         if o["kind"] == "game":
             g["kind"] = "game"
+        if o.get("tr") is not None:     # bir mağazada Türkçe olması yeter
+            g["tr"] = max(o["tr"], g["tr"] or 0)
         if o["reviews"] > g["reviews"]:
             g["rating"], g["reviews"] = o["rating"], o["reviews"]
         g["img"] = g["img"] or o["img"]
@@ -183,6 +186,8 @@ def group_offers(offers, assets):
     out = []
     for g in groups.values():
         a = assets.get(str(g["appid"])) or {}
+        if a.get("tr") is not None:
+            g["tr"] = max(a["tr"], g["tr"] or 0)
         g["thumb"] = g["img"]
         g["img"] = a.get("img") or g["img"]
         g["hero"] = a.get("hero") or g["hero"] or g["img"]
@@ -504,7 +509,8 @@ class Store:
         self.announce()
 
     def fetch_assets(self):
-        missing = {g["appid"] for g in self.games if g["appid"] and str(g["appid"]) not in self.assets}
+        old = time.time() - ASSET_KEEP
+        missing = {g["appid"] for g in self.games if g["appid"] and self.assets.get(str(g["appid"]), {}).get("at", 0) < old}
         if missing:
             found = sources.steam_assets(missing)
             with self.lock:
@@ -667,6 +673,7 @@ def query(games, p, me=None):
     genre, dlc = p.get("genre"), p.get("dlc") == "1"
     rows = [g for g in rows if g["pct"] >= min_pct and g["price"] <= max_price
             and (g["rating"] or 0) >= min_rating and (not genre or genre in g["genres"])
+            and (p.get("tr") != "1" or g["tr"])
             and (dlc or view == "istek" or g["kind"] == "game")
             and not (p.get("hideowned") == "1" and me.owned(g))]
     counts = {}

@@ -8,7 +8,7 @@ Steam, Epic Games, GOG ve diğer mağazalardaki bedava ve indirimli oyunları te
 - “Aldım” işareti: aldığın oyunlar listeden kalkar, toplam değeri görünür
 - Almadığın bedava oyunlar bitmeden hatırlatma
 - Aynı oyunun farklı mağazalardaki fiyatlarını karşılaştırma
-- Mağaza, indirim, fiyat, puan ve türe göre filtreleme
+- Mağaza, Türkçe desteği, indirim, fiyat, puan ve türe göre filtreleme
 - İndirimde olmayan oyunlar için de mağazalarda canlı arama
 - Steam ile giriş: istek listendeki indirimler, isteğe bağlı olarak sahip olduğun oyunlar
 - Tek istek listesi: kalple eklediğin oyunlar ve Steam istek listen, bütün mağazalarda birlikte takip edilir
