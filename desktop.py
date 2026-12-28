@@ -93,6 +93,7 @@ class Desktop:
         self.check = threading.Event()
         if FROZEN:
             app.HOOKS["check"] = self.request_check
+            app.HOOKS["autostart"], app.HOOKS["toggle_autostart"] = autostart, toggle_autostart
         item = pystray.MenuItem
         self.tray = pystray.Icon("Ganimet", Image.open(ICON), "Ganimet", pystray.Menu(
             item("Ganimet’i aç", lambda: self.show(), default=True),

@@ -4,7 +4,9 @@ Steam, Epic Games, GOG ve diğer mağazalardaki bedava ve indirimli oyunları te
 
 ## Özellikler
 
-- Şu an bedava olan ve yakında bedava olacak oyunlar, bitiş süreleriyle
+- Bedava oyun takvimi: hangi oyun ne zaman bitiyor, sırada ne var
+- “Aldım” işareti: aldığın oyunlar listeden kalkar, toplam değeri görünür
+- Almadığın bedava oyunlar bitmeden hatırlatma
 - Aynı oyunun farklı mağazalardaki fiyatlarını karşılaştırma
 - Mağaza, indirim, fiyat, puan ve türe göre filtreleme
 - İndirimde olmayan oyunlar için de mağazalarda canlı arama
