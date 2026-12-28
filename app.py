@@ -23,7 +23,9 @@ import sources
 
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
-DATA = ROOT / "data"
+# Paketlenmiş uygulama verisini kullanıcı klasöründe tutar; güncelleme silmesin.
+DATA = Path(os.environ["LOCALAPPDATA"]) / "Ganimet" if getattr(sys, "frozen", False) else ROOT / "data"
+APP_ID = "Ganimet.Masaustu"
 PORT = 8787
 FREE_EVERY = 30 * 60
 DEALS_EVERY = 6 * 3600
@@ -302,7 +304,7 @@ $t=$x.GetElementsByTagName('text')
 [void]$t.Item(1).AppendChild($x.CreateTextNode($env:GANIMET_BODY))
 $x.DocumentElement.SetAttribute('activationType','protocol')
 $x.DocumentElement.SetAttribute('launch',$env:GANIMET_URL)
-$id='{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
+$id=$env:GANIMET_APPID
 [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($id).Show([Windows.UI.Notifications.ToastNotification]::new($x))
 """
 
@@ -310,7 +312,10 @@ $id='{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.ex
 def toast(title, body):
     if os.name != "nt" or not ARGS.notify:
         return
-    env = {**os.environ, "GANIMET_TITLE": title, "GANIMET_BODY": body, "GANIMET_URL": f"http://127.0.0.1:{ARGS.port}/"}
+    env = {**os.environ, "GANIMET_TITLE": title, "GANIMET_BODY": body,
+           "GANIMET_URL": "ganimet:ac" if ARGS.desktop else f"http://127.0.0.1:{ARGS.port}/",
+           "GANIMET_APPID": APP_ID if ARGS.desktop and getattr(sys, "frozen", False)
+           else r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe"}
     try:
         r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", TOAST], env=env,
                            creationflags=0x08000000, timeout=30, capture_output=True)
@@ -377,6 +382,11 @@ def query(games, p, acc=None):
     return {"total": len(rows), "stores": counts, "games": [mark(g, wish, own) for g in rows[offset:offset + limit]]}
 
 
+DONE = """<!DOCTYPE html><html lang="tr"><meta charset="utf-8"><title>Ganimet</title>
+<body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#11141f;color:#f4f2ec;font:18px 'Segoe UI',sans-serif">
+<main style="max-width:420px;padding:24px;text-align:center"><img src="/icon.svg" width="64" height="64" alt=""><p>%s</p></main>"""
+
+
 class Handler(BaseHTTPRequestHandler):
     TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml"}
 
@@ -422,6 +432,11 @@ class Handler(BaseHTTPRequestHandler):
                 steamid = account.verify(p)
                 if steamid:
                     STORE.login(steamid)
+                if ARGS.desktop:        # giriş tarayıcıda yapıldı, uygulama kendi penceresinde
+                    if steamid and "show" in HOOKS:
+                        HOOKS["show"]()
+                    text = "Steam hesabın bağlandı. Bu sekmeyi kapatıp Ganimet’e dönebilirsin." if steamid else "Steam girişi tamamlanmadı. Ganimet’ten yeniden dene."
+                    return self.send(200, DONE.replace("%s", text).encode(), "text/html")
                 return self.go("/#giris-tamam" if steamid else "/#giris-olmadi")
             if url.path == "/api/search":
                 rows, errors = sources.live_search(p.get("q", "")[:80]) if len(p.get("q", "")) > 1 else ([], [])
@@ -463,9 +478,12 @@ class Handler(BaseHTTPRequestHandler):
                 save("account.json", STORE.account)
             STORE.resync()
             return self.send(202, {"ok": True})
+        if self.path == "/api/show" and "show" in HOOKS:
+            HOOKS["show"]()
+            return self.send(200, {"ok": True})
         if self.path == "/api/quit":
             self.send(200, {"ok": True})
-            threading.Thread(target=self.server.shutdown, daemon=True).start()
+            threading.Thread(target=HOOKS.get("quit", self.server.shutdown), daemon=True).start()
             return None
         self.send(404, {"error": "bulunamadı"})
 
@@ -490,32 +508,40 @@ class Handler(BaseHTTPRequestHandler):
         }
 
 
+class Server(ThreadingHTTPServer):
+    allow_reuse_address = False     # Windows'ta aynı portu ikinci kez açmasın
+    daemon_threads = True
+
+
+def start(port, notify=True, desktop=False):
+    """Sunucuyu ve taramayı başlatır; port doluysa None döner."""
+    global STORE
+    ARGS.port, ARGS.notify, ARGS.desktop = port, notify, desktop
+    try:
+        server = Server(("127.0.0.1", port), Handler)
+    except OSError:
+        return None
+    STORE = Store()
+    threading.Thread(target=STORE.loop, daemon=True).start()
+    return server
+
+
+ARGS = argparse.Namespace(port=PORT, notify=False, desktop=False)
+HOOKS = {}      # masaüstü penceresi "show" ve "quit" işlevlerini buraya koyar
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=PORT)
     ap.add_argument("--no-browser", dest="browser", action="store_false")
     ap.add_argument("--no-notify", dest="notify", action="store_false")
-    ARGS = ap.parse_args()
+    opts = ap.parse_args()
     if sys.stdout is None:      # pythonw konsolsuz çalışır
         DATA.mkdir(exist_ok=True)
         sys.stdout = sys.stderr = open(DATA / "log.txt", "w", encoding="utf-8", buffering=1)
-    address = f"http://127.0.0.1:{ARGS.port}/"
-
-    class Server(ThreadingHTTPServer):
-        allow_reuse_address = False     # Windows'ta aynı portu ikinci kez açmasın
-        daemon_threads = True
-
-    try:
-        server = Server(("127.0.0.1", ARGS.port), Handler)
-    except OSError:
-        if ARGS.browser:
-            webbrowser.open(address)    # zaten çalışıyor
-        sys.exit(0)
-    STORE = Store()
-    threading.Thread(target=STORE.loop, daemon=True).start()
-    if ARGS.browser:
+    address = f"http://127.0.0.1:{opts.port}/"
+    server = start(opts.port, opts.notify)
+    if opts.browser:
         webbrowser.open(address)
-    print("Ganimet hazır:", address)
-    server.serve_forever()
-else:
-    ARGS = argparse.Namespace(port=PORT, notify=False)
+    if server:
+        print("Ganimet hazır:", address)
+        server.serve_forever()

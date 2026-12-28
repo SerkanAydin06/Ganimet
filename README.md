@@ -1,6 +1,6 @@
 # Ganimet
 
-Steam, Epic Games, GOG ve diğer mağazalardaki bedava ve indirimli oyunları tek ekranda toplayan yerel uygulama.
+Steam, Epic Games, GOG ve diğer mağazalardaki bedava ve indirimli oyunları tek ekranda toplayan Windows uygulaması. Kendi penceresinde çalışır, kapatınca saatin yanındaki simgeden taramayı sürdürür.
 
 ## Özellikler
 
@@ -14,11 +14,11 @@ Steam, Epic Games, GOG ve diğer mağazalardaki bedava ve indirimli oyunları te
 
 ## Kurulum
 
-Windows ve [Python 3](https://www.python.org/downloads/) gerekir (Python 3.13 ile denendi). Ek paket gerekmez.
+Windows 10/11 ve [Python 3](https://www.python.org/downloads/) gerekir (Windows 11 ve Python 3.13 ile denendi).
 
-1. Bu repoyu indir.
-2. `baslat.bat` dosyasına çift tıkla. Sayfa `http://127.0.0.1:8787` adresinde açılır.
-3. Kapatmak için `durdur.bat` dosyasını çalıştır.
+**Uygulama olarak:** Bu repoyu indir ve `paketle.bat` dosyasını çalıştır. Uygulama `dist\Ganimet\Ganimet.exe` olarak oluşur. Klasörün tamamını istediğin yere taşıyabilirsin. Windows ile başlatma seçeneği tepsi simgesinin menüsündedir.
+
+**Tarayıcıda, paket kurmadan:** `baslat.bat` dosyasına çift tıkla. Sayfa `http://127.0.0.1:8787` adresinde açılır. Kapatmak için `durdur.bat` dosyasını çalıştır.
 
 Mağazaların istek sınırları olduğu için ilk tarama parça parça ilerler. Bedava oyunlar hemen gelir, bütün indirimlerin dolması yarım saat kadar sürebilir. Bildirimler yalnızca program açıkken çalışır.
 
@@ -26,7 +26,7 @@ Mağazaların istek sınırları olduğu için ilk tarama parça parça ilerler.
 
 - Sunucu yalnızca kendi bilgisayarından erişilebilir (`127.0.0.1`).
 - Steam girişi Steam'in kendi sayfasında yapılır. Şifre uygulamaya gelmez.
-- Steam API anahtarı isteğe bağlıdır, Windows'un şifrelemesiyle (DPAPI) `data/` klasöründe saklanır.
+- Steam API anahtarı isteğe bağlıdır, Windows'un şifrelemesiyle (DPAPI) `data/` klasöründe saklanır (uygulamada `%LOCALAPPDATA%\Ganimet`).
 - `data/` klasörü repoya eklenmez.
 
 ## Veri kaynakları
@@ -39,6 +39,8 @@ Bu proje adı geçen mağazalarla bağlantılı değildir.
 
 | Dosya | Görevi |
 |---|---|
+| `desktop.py` | Uygulama penceresi, tepsi simgesi, Windows ile başlatma |
+| `paketle.bat` | Ganimet.exe dosyasını üretir |
 | `app.py` | Yerel sunucu, tarama zamanlaması, bildirimler |
 | `sources.py` | Mağaza kaynakları |
 | `account.py` | Steam girişi ve istek listesi |

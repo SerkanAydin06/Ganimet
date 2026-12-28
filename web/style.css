@@ -167,6 +167,21 @@ dialog[open] { animation: rise .22s cubic-bezier(.2,.8,.3,1); } @keyframes rise 
 .offers li:first-child .cta { background: var(--tag); color: var(--on-tag); } .offers li:first-child .cta.free { background: var(--free); color: var(--on-free); }
 .note { font-size: 13.5px; color: var(--soft); max-width: 66ch; }
 
+/* ---- masaüstü uygulaması: solda sabit menü ---- */
+.tabs svg { display: none; }
+.app { scrollbar-gutter: auto; user-select: none; scrollbar-width: thin; scrollbar-color: var(--line) var(--bg); } .app input { user-select: text; }
+.app body { padding-left: 224px; }
+.app .bar { padding-block: 14px; } .app .search { margin-inline: 0 auto; }
+.app .logo { position: fixed; left: 0; top: 0; width: 224px; height: 73px; padding-left: 24px; background: var(--panel); z-index: 31; }
+.app .tabs { position: fixed; left: 0; top: 0; bottom: 0; width: 224px; margin: 0; padding: 88px 12px 20px; flex-direction: column; gap: 3px; background: var(--panel); border: 0; overflow-y: auto; z-index: 10; }
+.app .tabs svg { display: block; }
+.app .tabs button { display: flex; align-items: center; gap: 12px; padding: 11px 12px; border: 0; border-radius: 9px; font-size: 15px; font-weight: 600; text-align: left; }
+.app .tabs button:hover { background: color-mix(in srgb, var(--raise) 55%, transparent); }
+.app .tabs button[aria-pressed=true] { background: var(--raise); }
+.app .tabs b { margin-left: auto; font-size: 13px; }
+.app .layout { grid-template-columns: 208px minmax(0, 1fr); gap: 28px; } .app .grid { grid-template-columns: repeat(auto-fill, minmax(214px, 1fr)); }
+.app aside { top: 96px; max-height: calc(100vh - 112px); }
+
 /* ---- küçük ekranlar ---- */
 @media (max-width: 1080px) { .stage { grid-template-columns: minmax(0, 1fr); height: auto; } .lead { min-height: 400px; }
   .rail { flex-direction: row; overflow-x: auto; } .rail button { width: 270px; } }

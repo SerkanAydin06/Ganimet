@@ -4,3 +4,9 @@ data/
 __pycache__/
 *.pyc
 .claude/
+
+# Paketleme çıktıları
+.venv/
+build/
+dist/
+*.spec

@@ -1,0 +1,165 @@
+"""Ganimet masaüstü uygulaması: kendi penceresi, tepsi simgesi ve Windows bağlantıları."""
+import ctypes
+import json
+import os
+import sys
+import threading
+import urllib.request
+import webbrowser
+import winreg
+
+import app
+
+ADDRESS = f"http://127.0.0.1:{app.PORT}"
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+FROZEN = getattr(sys, "frozen", False)
+ICON = app.ROOT / "icon.ico"
+CAPTION = {"dark": (0x11141F, 0xF4F2EC), "light": (0xECEEF3, 0x171B29)}
+
+
+def show_running():
+    """Açık bir Ganimet varsa onun penceresini öne getirir."""
+    try:
+        req = urllib.request.Request(ADDRESS + "/api/show", b"", method="POST")
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return r.status == 200
+    except OSError:
+        return False
+
+
+def set_value(path, name, value):
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, path) as k:
+        winreg.SetValueEx(k, name, 0, winreg.REG_SZ, value)
+
+
+def register():
+    """Bildirimler "Ganimet" adıyla gelsin ve tıklanınca uygulamayı açsın."""
+    exe = sys.executable
+    set_value(rf"Software\Classes\AppUserModelId\{app.APP_ID}", "DisplayName", "Ganimet")
+    set_value(rf"Software\Classes\AppUserModelId\{app.APP_ID}", "IconUri", str(app.WEB / "icon.png"))
+    set_value(r"Software\Classes\ganimet", "", "URL:Ganimet")
+    set_value(r"Software\Classes\ganimet", "URL Protocol", "")
+    set_value(r"Software\Classes\ganimet\shell\open\command", "", f'"{exe}"')
+
+
+def autostart():
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
+            return winreg.QueryValueEx(k, "Ganimet")[0] == f'"{sys.executable}" --hidden'
+    except OSError:
+        return False
+
+
+def toggle_autostart():
+    if autostart():
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
+            winreg.DeleteValue(k, "Ganimet")
+    else:
+        set_value(RUN_KEY, "Ganimet", f'"{sys.executable}" --hidden')
+
+
+class Desktop:
+    def __init__(self, server, hidden):
+        import pystray
+        import webview
+        from PIL import Image
+
+        self.server, self.webview, self.quitting = server, webview, False
+        self.prefs = app.load("window.json", {})
+        self.window = webview.create_window(
+            "Ganimet", ADDRESS + "/?app=1", js_api=Bridge(self), hidden=hidden,
+            width=self.prefs.get("width", 1440), height=self.prefs.get("height", 900),
+            min_size=(1000, 640), background_color="#11141f")
+        self.window.events.closing += self.on_closing
+        self.window.events.shown += lambda: self.paint(self.prefs.get("theme", "dark"))
+        app.HOOKS["show"], app.HOOKS["quit"] = self.show, self.quit
+        item = pystray.MenuItem
+        self.tray = pystray.Icon("Ganimet", Image.open(ICON), "Ganimet", pystray.Menu(
+            item("Ganimet’i aç", lambda: self.show(), default=True),
+            item("Mağazaları şimdi tara", lambda: threading.Thread(target=app.STORE.refresh, args=(True,), daemon=True).start()),
+            item("Windows ile başlat", lambda: toggle_autostart(), checked=lambda _: autostart(), visible=FROZEN),
+            pystray.Menu.SEPARATOR,
+            item("Çıkış", lambda: self.quit())))
+
+    def run(self):
+        self.tray.run_detached()
+        self.webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True
+        self.webview.start(private_mode=False, storage_path=str(app.DATA / "webview"), icon=str(ICON))
+        self.tray.stop()
+        self.server.shutdown()
+
+    def show(self):
+        self.window.show()
+        hwnd = self.handle()
+        if hwnd:
+            if ctypes.windll.user32.IsIconic(ctypes.c_void_p(hwnd)):
+                self.window.restore()
+            ctypes.windll.user32.SetForegroundWindow(ctypes.c_void_p(hwnd))
+
+    def quit(self):
+        self.quitting = True
+        self.window.destroy()
+
+    def on_closing(self):
+        """Çarpı pencereyi gizler; tarama ve bildirimler tepside sürer."""
+        if not self.quitting:
+            first = not self.prefs.get("told")
+            self.prefs.update(width=self.window.width, height=self.window.height, told=True)
+            app.save("window.json", self.prefs)
+            threading.Thread(target=self.window.hide, daemon=True).start()
+            if first:
+                app.toast("Ganimet arka planda çalışıyor", "Saatin yanındaki simgeden açabilir ya da tamamen kapatabilirsin.")
+            return False
+        return True
+
+    def handle(self):
+        try:
+            return int(self.window.native.Handle.ToInt64())
+        except AttributeError:
+            return 0
+
+    def paint(self, theme):
+        """Windows başlık çubuğunu uygulamanın renklerine boyar."""
+        self.prefs["theme"] = theme = theme if theme in CAPTION else "dark"
+        hwnd = self.handle()
+        if not hwnd:
+            return
+        swap = lambda c: (c & 0xFF) << 16 | c & 0xFF00 | c >> 16      # RGB -> BGR
+        back, text = CAPTION[theme]
+        for attr, value in ((20, int(theme == "dark")), (35, swap(back)), (34, swap(back)), (36, swap(text))):
+            v = ctypes.c_int(value)
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(ctypes.c_void_p(hwnd), attr, ctypes.byref(v), 4)
+
+
+class Bridge:
+    """Sayfanın pencereden isteyebildiği iki şey."""
+
+    def __init__(self, desktop):
+        self._desktop = desktop
+
+    def theme(self, name):
+        self._desktop.paint(name)
+        app.save("window.json", self._desktop.prefs)
+
+    def login(self):
+        webbrowser.open(ADDRESS + "/auth/steam")     # şifre, adresi görünen gerçek tarayıcıda girilsin
+
+
+def main():
+    app.DATA.mkdir(parents=True, exist_ok=True)
+    if sys.stdout is None:
+        sys.stdout = sys.stderr = open(app.DATA / "log.txt", "a", encoding="utf-8", buffering=1)
+    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(app.APP_ID)
+    server = app.start(app.PORT, notify=True, desktop=True)
+    if not server:
+        if not show_running():
+            ctypes.windll.user32.MessageBoxW(None, f"Ganimet açılamadı: {app.PORT} numaralı bağlantı noktası başka bir programda.", "Ganimet", 0x10)
+        return
+    if FROZEN:
+        register()
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    Desktop(server, "--hidden" in sys.argv).run()
+
+
+if __name__ == "__main__":
+    main()

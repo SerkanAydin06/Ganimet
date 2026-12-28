@@ -244,7 +244,7 @@ async function poll() {
     }
   } catch { $("#refresh").className = "refresh warn"; $("#refresh span").textContent = "Bağlantı yok"; }
   clearTimeout(polling);
-  polling = setTimeout(poll, status?.busy.length ? 3000 : 20000);
+  polling = setTimeout(poll, status?.busy.length ? 3000 : document.documentElement.classList.contains("app") && !status?.account ? 5000 : 20000);
 }
 
 // ---------------------------------------------------------------- hesap
@@ -310,7 +310,7 @@ document.addEventListener("click", e => {
   else if (d.cur) { cur = localStorage.cur = d.cur; drawStage(); update(); }
   else if (d.store) { state.stores.has(d.store) ? state.stores.delete(d.store) : state.stores.add(d.store); update(); }
   else if (t.closest("[data-filter]")) { state[t.closest("[data-filter]").dataset.filter] = d.v; update(); }
-  else if (t.id === "theme") localStorage.theme = document.documentElement.dataset.theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  else if (t.id === "theme") { localStorage.theme = document.documentElement.dataset.theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark"; paintWindow(); }
   else if (t.id === "refresh") api("/api/refresh", { method: "POST" }).then(() => setTimeout(poll, 400)).catch(() => {});
   else if (t.id === "openFilters") $("#filters").classList.toggle("open");
   else if (t.id === "clear") { state.stores.clear(); Object.assign(state, { pct: "", max: "", rating: "", genre: "", q: "" }); $("#q").value = ""; drawStage(); update(); }
@@ -325,6 +325,22 @@ document.addEventListener("keydown", e => {
   if (e.key === "/" && !/INPUT|SELECT/.test(document.activeElement.tagName) && !$("dialog[open]")) { e.preventDefault(); $("#q").focus(); }
 });
 new IntersectionObserver(([x]) => x.isIntersecting && load(false), { rootMargin: "900px" }).observe($("#more"));
+
+// Masaüstü penceresi: başlık çubuğu temaya uysun, Steam girişi gerçek tarayıcıda açılsın.
+function paintWindow() { window.pywebview?.api?.theme?.(document.documentElement.dataset.theme); }
+addEventListener("pywebviewready", paintWindow);
+document.addEventListener("click", e => {
+  const a = e.target.closest('a[href="/auth/steam"]');
+  if (!a || !window.pywebview?.api?.login) return;
+  e.preventDefault();
+  window.pywebview.api.login();
+  $("#acc").close();
+  state.view = "istek"; drawStage(); update();
+  message("Tarayıcıda Steam girişini tamamla", "Girişi bitirince Ganimet kendiliğinden öne gelir.");
+  clearTimeout(polling); polling = setTimeout(poll, 3000);
+});
+
+if (document.documentElement.classList.contains("app")) $(".logo").removeAttribute("href");
 
 const back = location.hash;
 if (back) history.replaceState(null, "", "/");
