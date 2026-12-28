@@ -21,7 +21,7 @@ from urllib.parse import parse_qs, urlparse
 import account
 import sources
 
-VERSION = "1.1.1"
+VERSION = "1.2.0"
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
 # Paketlenmiş uygulama verisini kullanıcı klasöründe tutar; güncelleme silmesin.
@@ -81,6 +81,10 @@ def parse_time(value):
         return None
 
 
+def pending(o, now):
+    return bool(o["start"]) and (parse_time(o["start"]) or 0) > now
+
+
 def group_offers(offers, assets):
     """Aynı oyunun farklı mağazalardaki tekliflerini tek kayıtta birleştirir."""
     groups, now = {}, time.time()
@@ -122,9 +126,11 @@ def group_offers(offers, assets):
         g["thumb"] = g["img"]
         g["img"] = a.get("img") or g["img"]
         g["hero"] = a.get("hero") or g["hero"] or g["img"]
-        g["offers"] = sorted(g["offers"].values(), key=lambda x: (x["price"], -x["pct"]))
-        started = [o for o in g["offers"] if not (o["start"] and parse_time(o["start"]) > now)]
+        # Henüz başlamamış teklif bedava da olsa sona: en iyi fiyat şu an geçerli olandır.
+        g["offers"] = sorted(g["offers"].values(), key=lambda x: (pending(x, now), x["price"], -x["pct"]))
+        started = [o for o in g["offers"] if not pending(o, now)]
         g["soon"] = not started
+        g["upcoming"] = len(started) < len(g["offers"])
         best = (started or g["offers"])[0]
         g["price"], g["base"] = best["price"], best["base"]
         g["pct"] = best["pct"]
@@ -147,13 +153,23 @@ class Store:
         self.account = load("account.json", {})
         self.lock = threading.RLock()
         self.notify_lock = threading.Lock()
-        self.games = []
+        self.games, self.rev, self.next_change = [], 0, math.inf
         self.rebuild()
 
     def rebuild(self):
         with self.lock:
             offers = [o for rows in self.offers.values() for o in rows]
             self.games = group_offers(offers, self.assets)
+            now = time.time()
+            times = (parse_time(o[k]) for o in offers for k in ("start", "end") if o[k])
+            self.next_change = min((t for t in times if t and t > now), default=math.inf)
+            self.rev += 1
+
+    def current(self):
+        """Süresi dolan ya da başlayan kampanya varsa listeyi taramayı beklemeden yeniler."""
+        if time.time() >= self.next_change:
+            self.rebuild()
+        return self.games
 
     def persist(self):
         with self.lock:
@@ -346,7 +362,8 @@ def query(games, p, acc=None):
     wish, own = set(acc.get("wishlist", [])), set(acc.get("owned", []))
     def num(name, default):
         try:
-            return float(p[name])
+            value = float(p[name])
+            return value if math.isfinite(value) else default
         except (KeyError, ValueError):
             return default
 
@@ -357,7 +374,8 @@ def query(games, p, acc=None):
     elif view == "istek":
         rows = [g for g in games if g["appid"] in wish and (g["pct"] > 0 or p.get("alldeals") == "1")]
     elif view == "yakinda":
-        rows = [g for g in games if g["soon"]]
+        now = time.time()
+        rows = [{**g, "soon": True, "offers": sorted(g["offers"], key=lambda o: not pending(o, now))} for g in games if g["upcoming"]]
     elif view == "bedava":
         rows = [g for g in games if g["free"] and not g["soon"]]
     else:
@@ -424,7 +442,7 @@ class Handler(BaseHTTPRequestHandler):
         p = {k: v[0] for k, v in parse_qs(url.query).items()}
         try:
             if url.path == "/api/games":
-                return self.send(200, query(STORE.games, p, STORE.account))
+                return self.send(200, query(STORE.current(), p, STORE.account))
             if url.path == "/api/status":
                 return self.send(200, self.status())
             if url.path == "/auth/steam":
@@ -493,7 +511,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send(404, {"error": "bulunamadı"})
 
     def status(self):
-        live = [g for g in STORE.games if not g["soon"] and g["pct"] > 0 and g["kind"] == "game"]
+        live = [g for g in STORE.current() if not g["soon"] and g["pct"] > 0 and g["kind"] == "game"]
         acc = STORE.account
         wish = set(acc.get("wishlist", []))
         genres = {}
@@ -506,10 +524,10 @@ class Handler(BaseHTTPRequestHandler):
                 "wishlist": len(wish), "owned": len(acc.get("owned", [])), "hasKey": bool(acc.get("key")),
                 "deals": sum(g["appid"] in wish and g["pct"] > 0 for g in STORE.games)},
             "version": VERSION, "update": UPDATE["ready"],
-            "busy": sorted(STORE.busy), "errors": STORE.errors, "rate": STORE.rate,
-            "updated": max(STORE.updated.values(), default=None),
+            "busy": sorted(STORE.busy), "errors": dict(STORE.errors), "rate": STORE.rate,
+            "rev": STORE.rev, "updated": max(STORE.updated.values(), default=None),
             "total": len(live), "free": sum(g["free"] for g in live),
-            "soon": sum(g["soon"] for g in STORE.games),
+            "soon": sum(g["upcoming"] for g in STORE.games),
             "genres": sorted(genres, key=genres.get, reverse=True),
         }
 

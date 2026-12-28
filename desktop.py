@@ -61,6 +61,14 @@ def toggle_autostart():
         set_value(RUN_KEY, "Ganimet", f'"{sys.executable}" --hidden')
 
 
+def work_area():
+    """Birincil ekranın görev çubuğu dışındaki alanı, ölçeklenmiş piksel olarak."""
+    r = (ctypes.c_long * 4)()
+    ctypes.windll.user32.SystemParametersInfoW(0x30, 0, ctypes.byref(r), 0)
+    scale = ctypes.windll.user32.GetDpiForSystem() / 96
+    return int((r[2] - r[0]) / scale), int((r[3] - r[1]) / scale)
+
+
 class Desktop:
     def __init__(self, server, hidden):
         import pystray
@@ -70,10 +78,12 @@ class Desktop:
         self.server, self.webview, self.quitting = server, webview, False
         self.visible = not hidden
         self.prefs = app.load("window.json", {})
+        wide, tall = work_area()
         self.window = webview.create_window(
             "Ganimet", ADDRESS + "/?app=1", js_api=Bridge(self), hidden=hidden,
-            width=self.prefs.get("width", 1440), height=self.prefs.get("height", 900),
-            min_size=(1000, 640), background_color="#11141f")
+            width=min(self.prefs.get("width", 1440), wide), height=min(self.prefs.get("height", 900), tall),
+            min_size=(min(760, wide), min(480, tall)), maximized=bool(self.prefs.get("maximized")) and not hidden,
+            background_color="#%06x" % CAPTION.get(self.prefs.get("theme"), CAPTION["dark"])[0])
         self.window.events.closing += self.on_closing
         self.window.events.shown += lambda: self.paint(self.prefs.get("theme", "dark"))
         app.HOOKS["show"], app.HOOKS["quit"] = self.show, self.quit
@@ -136,7 +146,10 @@ class Desktop:
         if not self.quitting:
             self.visible = False
             first = not self.prefs.get("told")
-            self.prefs.update(width=self.window.width, height=self.window.height, told=True)
+            big = bool(ctypes.windll.user32.IsZoomed(ctypes.c_void_p(self.handle())))
+            self.prefs.update(maximized=big, told=True)
+            if not big and not ctypes.windll.user32.IsIconic(ctypes.c_void_p(self.handle())):
+                self.prefs.update(width=self.window.width, height=self.window.height)
             app.save("window.json", self.prefs)
             threading.Thread(target=self.window.hide, daemon=True).start()
             if first:
@@ -180,7 +193,9 @@ class Bridge:
 def main():
     app.DATA.mkdir(parents=True, exist_ok=True)
     if sys.stdout is None:
-        sys.stdout = sys.stderr = open(app.DATA / "log.txt", "a", encoding="utf-8", buffering=1)
+        log = app.DATA / "log.txt"
+        big = log.exists() and log.stat().st_size > 1 << 20
+        sys.stdout = sys.stderr = open(log, "w" if big else "a", encoding="utf-8", buffering=1)
     os.chdir(app.DATA)      # uygulama klasörü kilitlenmesin, güncelleme onu değiştirebilsin
     if "--apply" in sys.argv:
         i = sys.argv.index("--apply")

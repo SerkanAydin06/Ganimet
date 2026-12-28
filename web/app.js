@@ -8,7 +8,7 @@ const PAGE = 48;
 const state = { view: "hepsi", stores: new Set(), pct: "", max: "", rating: "", genre: "", dlc: false, hideowned: false, sort: "onerilen", q: "" };
 let favs = JSON.parse(localStorage.favs || "{}");       // id -> oyun adı
 let cur = localStorage.cur || "USD", rate = null, status = null, lastUpdate = null;
-let offset = 0, total = 0, loading = false, ticket = 0, stage = [], open = null;
+let offset = 0, total = 0, loading = false, ticket = 0, firstPage = "", stage = [], open = null;
 const known = new Map();
 
 const api = async (path, opt) => {
@@ -84,20 +84,30 @@ async function load(reset = true) {
     const r = await api("/api/games?" + params({ offset }));
     if (mine !== ticket) return;
     total = r.total;
-    const markup = r.games.map(card).join("");
-    if (reset) $("#grid").innerHTML = markup; else $("#grid").insertAdjacentHTML("beforeend", markup);
+    const grid = $("#grid");
+    if (reset) {
+      const markup = r.games.map(card).join("");
+      if (markup !== firstPage || grid.children.length !== r.games.length) grid.innerHTML = firstPage = markup;   // aynı listeyi yeniden çizme
+    } else {        // tarama sırasında sıralama kayarsa aynı oyun iki kez gelmesin
+      const shown = new Set($$("[data-open]", grid).map(b => b.dataset.open));
+      grid.insertAdjacentHTML("beforeend", r.games.filter(g => !shown.has(g.id)).map(card).join(""));
+    }
     offset += r.games.length;
     if (reset) { drawStores(r.stores); drawCount(); drawEmpty(r); }
     loading = false;
     if (reset && state.q.length > 1) live(mine);
-    if (offset < total && $("#more").getBoundingClientRect().top < innerHeight + 900) load(false);
+    if (r.games.length) fill();
   } catch (e) {
     if (mine !== ticket) return;
-    if (reset) $("#grid").innerHTML = "";
-    message("Uygulamaya ulaşılamıyor", "Ganimet kapanmış olabilir. baslat.bat ile yeniden aç.");
-  } finally {
-    if (mine === ticket) loading = false;
+    loading = false;
+    if (!reset) return;
+    $("#grid").innerHTML = "";
+    lastUpdate = null;      // bağlantı gelince liste kendiliğinden dolsun
+    message("Uygulamaya ulaşılamıyor", "Ganimet kapanmış olabilir. Yeniden açmayı dene.");
   }
+}
+function fill() {
+  if (!loading && offset < total && $("#more").getBoundingClientRect().top < innerHeight + 900) load(false);
 }
 
 function drawCount() {
@@ -162,7 +172,10 @@ function drawControls() {
   $("[data-view=favori] b").textContent = Object.keys(favs).length || "";
   $("#clear").hidden = !filtered();
 }
-const update = () => { drawControls(); load(); };
+const update = () => {
+  if ($(".layout").getBoundingClientRect().top < 0) $(".layout").scrollIntoView();     // aşağıdayken yeni liste baştan görünsün
+  drawControls(); load();
+};
 
 // ---------------------------------------------------------------- vitrin
 async function loadStage() {
@@ -192,6 +205,7 @@ function drawStage() {
   $(".rail", box).scrollTop = scroll;
 }
 setInterval(() => $$("[data-end]").forEach(b => { const o = known.get(b.dataset.end)?.offers[0]; if (o) b.textContent = left(o); }), 1000);
+setInterval(fill, 1000);      // kaydırma olayı kaçsa da liste dolmaya devam etsin
 
 // ---------------------------------------------------------------- oyun penceresi
 function detail(id) {
@@ -220,7 +234,7 @@ function detail(id) {
 }
 
 // ---------------------------------------------------------------- durum
-let polling;
+let polling, genres;
 async function poll() {
   try {
     status = await api("/api/status");
@@ -237,16 +251,16 @@ async function poll() {
     if (!$("#update").disabled) $("#update").textContent = `${status.update} sürümüne güncelle`;
     const n = { istek: status.account ? status.account.deals : "", hepsi: status.total, bedava: status.free, yakinda: status.soon };
     for (const k in n) $(`[data-view=${k}] b`).textContent = n[k] === "" ? "" : nf.format(n[k]);
-    $("#genres").innerHTML = '<button data-v="">Hepsi</button>' + status.genres.map(x => `<button data-v="${esc(x)}">${esc(x)}</button>`).join("");
+    if (genres !== (genres = status.genres.join())) $("#genres").innerHTML = '<button data-v="">Hepsi</button>' + status.genres.map(x => `<button data-v="${esc(x)}">${esc(x)}</button>`).join("");
     drawControls();
-    const stamp = status.updated + "|" + (status.account?.synced || "");
+    const stamp = status.updated + "|" + status.rev + "|" + (status.account?.synced || "");
     if (stamp !== lastUpdate) {
       const first = lastUpdate === null;
       lastUpdate = stamp;
       loadStage();
       if (first || scrollY < 700) load();     // aşağıda gezinirken liste altından kaymasın
     }
-  } catch { $("#refresh").className = "refresh warn"; $("#refresh span").textContent = "Bağlantı yok"; }
+  } catch { lastUpdate = null; $("#refresh").className = "refresh warn"; $("#refresh span").textContent = "Bağlantı yok"; }
   clearTimeout(polling);
   polling = setTimeout(poll, status?.busy.length ? 3000 : document.documentElement.classList.contains("app") && !status?.account ? 5000 : 20000);
 }
@@ -310,7 +324,7 @@ document.addEventListener("click", e => {
   else if (t.id === "account") accountDialog();
   else if (d.acc) d.acc === "nokey" ? accountAction("key", "") : accountAction(d.acc);
   else if (d.stage) { stage.forEach(g => g.on = g.id === d.stage); drawStage(); $(`[data-stage="${d.stage}"]`).focus({ preventScroll: true }); }
-  else if (d.view) { state.view = d.view; drawStage(); update(); }
+  else if (d.view) { state.view = d.view; scrollTo(0, 0); drawStage(); update(); }
   else if (d.cur) { cur = localStorage.cur = d.cur; drawStage(); update(); }
   else if (d.store) { state.stores.has(d.store) ? state.stores.delete(d.store) : state.stores.add(d.store); update(); }
   else if (t.closest("[data-filter]")) { state[t.closest("[data-filter]").dataset.filter] = d.v; update(); }
@@ -331,9 +345,11 @@ $("#sort").addEventListener("change", e => { state.sort = e.target.value; load()
 let typing;
 $("#q").addEventListener("input", e => { clearTimeout(typing); typing = setTimeout(() => { state.q = e.target.value.trim(); drawStage(); update(); }, 350); });
 document.addEventListener("keydown", e => {
+  if ((e.ctrlKey && e.key.toLowerCase() === "f" || e.key === "k" && e.ctrlKey) && !$("dialog[open]")) { e.preventDefault(); $("#q").select(); }
   if (e.key === "/" && !/INPUT|SELECT/.test(document.activeElement.tagName) && !$("dialog[open]")) { e.preventDefault(); $("#q").focus(); }
 });
-new IntersectionObserver(([x]) => x.isIntersecting && load(false), { rootMargin: "900px" }).observe($("#more"));
+addEventListener("scroll", fill, { passive: true });
+addEventListener("resize", fill);
 
 // Masaüstü penceresi: başlık çubuğu temaya uysun, Steam girişi gerçek tarayıcıda açılsın.
 function paintWindow() { window.pywebview?.api?.theme?.(document.documentElement.dataset.theme); }
