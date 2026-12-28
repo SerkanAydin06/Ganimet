@@ -252,9 +252,9 @@ function detail(id) {
       <div class="price">${free ? (o.base ? `<s>${money(o.base)}</s>` : "") : `${o.pct > 0 ? `<s>${money(o.base)}</s>` : ""}<strong>${o.price ? money(o.price) : "Ücretsiz"}</strong>`}</div>
       <a class="cta ${free ? "free" : ""}" ${free && claimable(g) ? `data-ask="${g.id}"` : ""} href="${link(o.url)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(o.store)} sayfasını aç">Mağazaya git</a></li>`;
   };
-  d.innerHTML = `<div class="dart">${picture(g, g.hero || g.img)}${heart(g)}</div><div class="dbody">
+  d.innerHTML = `<div class="dart">${picture(g, g.hero || g.img)}${heart(g)}</div><div class="strip" id="strip"></div><div class="dbody">
     <h2 id="dTitle">${esc(g.title)}</h2><div class="facts">${facts.map(f => `<span>${f}</span>`).join("")}</div>
-    ${g.desc && g.desc !== g.title ? `<p class="desc">${esc(g.desc)}</p>` : ""}
+    <p class="desc" id="desc" ${g.desc && g.desc !== g.title ? "" : "hidden"}>${esc(g.desc)}</p>
     <ul class="offers">${g.offers.map(row).join("")}</ul>
     ${g.free || !g.price ? "" : '<div class="track"><p id="low" aria-live="polite">Fiyat geçmişine bakılıyor…</p><div id="target"></div></div>'}
     ${g.offers.some(o => o.region === "US") ? '<p class="note">ABD fiyatı yazan mağazalarda Türkiye fiyatı farklı olabilir. Ödemeden önce mağaza sayfasında kontrol et.</p>' : ""}
@@ -264,6 +264,35 @@ function detail(id) {
   d.scrollTop = 0;
   drawTarget();
   if ($("#low")) showLow(g);
+  showMedia(g);
+}
+let media = [];
+async function showMedia(g) {
+  media = [];
+  let m = null;
+  try { m = (await api("/api/media?" + new URLSearchParams({ title: g.title, appid: g.appid || "" }))).media; } catch { /* görüntüsüz de açılır */ }
+  const box = $("#strip");
+  if (open !== g.id || !box) return;
+  if (m) media = [...(m.video ? [{ ...m.video, url: m.url, thumb: m.video.poster }] : []), ...m.shots];
+  box.hidden = !media.length;
+  box.innerHTML = media.map((x, i) => `<button data-shot="${i}" class="${x.hls ? "play" : ""}" aria-pressed="false" aria-label="${x.hls ? "Fragmanı oynat" : `Ekran görüntüsü ${i + (m.video ? 0 : 1)}`}"><img src="${link(x.thumb)}" alt="" loading="lazy"></button>`).join("");
+  if (m?.desc && (!g.desc || g.desc === g.title)) { $("#desc").textContent = m.desc; $("#desc").hidden = false; }
+}
+function showShot(i) {
+  const x = media[i], box = $("#detail .dart");
+  $$("[data-shot]").forEach(b => b.setAttribute("aria-pressed", b.dataset.shot === String(i)));
+  box.classList.add("media");
+  let el;
+  if (x.hls) {
+    el = Object.assign(document.createElement("video"), { controls: true, autoplay: true, volume: .5, poster: x.poster, src: x.hls });
+    el.onerror = () => {
+      const msg = Object.assign(document.createElement("div"), { className: "msg" });
+      msg.innerHTML = `<p>Fragman burada oynatılamadı.</p><a class="cta" href="${link(x.url)}" target="_blank" rel="noopener noreferrer">Steam’de izle</a>`;
+      el.replaceWith(msg);
+    };
+  } else el = Object.assign(document.createElement("img"), { src: x.full, alt: "Ekran görüntüsü" });
+  box.firstElementChild.replaceWith(el);
+  $("#detail").scrollTo({ top: 0, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
 }
 async function showLow(g) {
   let text;
@@ -403,11 +432,37 @@ async function settingsDialog() {
     <label class="opt"><span><b>Bedava oyun bitmeden hatırlat</b><small>Yalnızca almadıkların için. Bitiş saati belli değilse son gün haber verir.</small></span>
       <select data-set="remind">${Object.entries(REMIND).map(([v, t]) => `<option value="${v}" ${+v === settings.remind ? "selected" : ""}>${t}</option>`).join("")}</select></label>
     ${settings.autostart === null ? "" : `<h3>Uygulama</h3>${check("autostart", "Windows ile birlikte başlat", "Saatin yanında açılır. Bildirimler için açık kalması gerekir.")}`}
+    <h3>Listelerin</h3>
+    <div class="opt files"><span><b>Başka bilgisayara taşı</b><small>İstek listen, hedef fiyatların, aldıkların ve bildirim ayarların. Steam hesabın dosyaya yazılmaz.</small></span>
+      <div class="row"><button class="ghost" data-save>Dosyaya kaydet</button><button class="ghost" data-restore>Dosyadan yükle</button></div></div>
+    <input type="file" id="restoreFile" accept=".json,application/json" hidden>
     <p class="note" id="setNote" role="status"></p>
     <div class="row"><button class="ghost" data-test>Deneme bildirimi gönder</button><button class="ghost" data-close>Kapat</button></div></div>`;
   if (!d.open) d.showModal();
 }
+async function saveLists() {
+  const note = $("#setNote");
+  try {
+    if (window.pywebview?.api?.save_backup) { if (!await window.pywebview.api.save_backup()) return; }
+    else {
+      const url = URL.createObjectURL(new Blob([JSON.stringify(await api("/api/backup"))], { type: "application/json" }));
+      Object.assign(document.createElement("a"), { href: url, download: "Ganimet-listelerim.json" }).click();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    }
+    note.textContent = "Kaydedildi. Yeni bilgisayarda Ayarlar’dan bu dosyayı yükle.";
+  } catch { note.textContent = "Dosya kaydedilemedi. Başka bir klasör dene."; }
+}
+async function restoreLists(file) {
+  const r = await fetch("/api/restore", { method: "POST", body: await file.text() });
+  const j = await r.json();
+  if (r.ok) {
+    await Promise.all([loadHearts(), api("/api/claims").then(c => claims = c)]);
+    firstPage = ""; await settingsDialog(); loadStage(); load(); poll();
+  }
+  $("#setNote").textContent = !r.ok ? j.error : j.favs || j.claims ? `Yüklendi: istek listene ${j.favs}, aldıklarına ${j.claims} oyun eklendi.` : "Dosyadaki oyunların hepsi zaten listende.";
+}
 document.addEventListener("change", async e => {
+  if (e.target.id === "restoreFile" && e.target.files[0]) return restoreLists(e.target.files[0]).catch(() => $("#setNote").textContent = "Dosya yüklenemedi. Yeniden dene.").finally(() => e.target.value = "");
   const key = e.target.dataset?.set;
   if (!key) return;
   try {
@@ -519,6 +574,9 @@ document.addEventListener("click", e => {
       poll();
     }).catch(() => {});
   } else if (d.unfav) sendHearts("remove", [{ id: d.unfav, title: "", appid: favs[d.unfav]?.appid }]).then(() => { load(); poll(); }).catch(() => {});
+  else if (d.shot) showShot(+d.shot);
+  else if ("save" in d) saveLists();
+  else if ("restore" in d) $("#restoreFile").click();
   else if (d.claim) claim(d.claim);
   else if (d.unclaim) unclaim(d.unclaim);
   else if ("snack" in d) { $("#snack").hidden = true; if (d.snack) snackDo?.(); }
@@ -546,7 +604,9 @@ document.addEventListener("click", e => {
   else if (t.id === "openFilters") $("#filters").classList.toggle("open");
   else if (t.id === "clear") { state.stores.clear(); Object.assign(state, { pct: "", max: "", rating: "", genre: "", q: "" }); $("#q").value = ""; drawStage(); update(); }
 });
-$("#detail").addEventListener("close", () => { const b = $(`.card [data-open="${open}"]`); b?.focus({ preventScroll: true }); });
+$("#detail").addEventListener("close", () => {
+  $("#detail video")?.pause(); $("#detail video")?.remove();      // pencere kapanınca ses sürmesin
+  const b = $(`.card [data-open="${open}"]`); b?.focus({ preventScroll: true }); });
 $("#dlc").addEventListener("change", e => { state.dlc = e.target.checked; load(); });
 $("#hideowned").addEventListener("change", e => { state.hideowned = e.target.checked; load(); });
 $("#sort").addEventListener("change", e => { state.sort = e.target.value; load(); });

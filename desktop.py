@@ -10,6 +10,7 @@ import webbrowser
 import winreg
 
 import app
+import kaldir
 import update
 
 ADDRESS = f"http://127.0.0.1:{app.PORT}"
@@ -45,6 +46,7 @@ def register():
     set_value(r"Software\Classes\ganimet", "", "URL:Ganimet")
     set_value(r"Software\Classes\ganimet", "URL Protocol", "")
     set_value(r"Software\Classes\ganimet\shell\open\command", "", f'"{exe}"')
+    kaldir.register(exe)
 
 
 def autostart():
@@ -210,7 +212,7 @@ class Desktop:
 
 
 class Bridge:
-    """Sayfanın pencereden isteyebildiği iki şey."""
+    """Sayfanın pencereden isteyebildiği işler."""
 
     def __init__(self, desktop):
         self._desktop = desktop
@@ -221,6 +223,16 @@ class Bridge:
 
     def login(self):
         webbrowser.open(ADDRESS + "/auth/steam")     # şifre, adresi görünen gerçek tarayıcıda girilsin
+
+    def save_backup(self):
+        """Listeleri kullanıcının seçtiği dosyaya yazar; vazgeçerse False."""
+        import webview
+        path = self._desktop.window.create_file_dialog(webview.FileDialog.SAVE, save_filename="Ganimet-listelerim.json",
+                                                       file_types=("Ganimet dosyası (*.json)",))
+        if not path:
+            return False
+        app.Path(path if isinstance(path, str) else path[0]).write_text(json.dumps(app.STORE.backup(), ensure_ascii=False, indent=1), "utf-8")
+        return True
 
 
 def self_test():
@@ -236,7 +248,7 @@ def self_test():
         server = app.Server(("127.0.0.1", 0), app.Handler)
         app.ARGS.port = server.server_port
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        for path in ("/", "/app.js", "/style.css", "/icon.svg", "/api/status", "/api/games?view=takvim"):
+        for path in ("/", "/app.js", "/style.css", "/icon.svg", "/archivo-latin.woff2", "/archivo-latin-ext.woff2", "/api/status", "/api/games?view=takvim"):
             with urllib.request.urlopen(f"http://127.0.0.1:{server.server_port}{path}", timeout=10) as r:
                 if r.status != 200 or not r.read():
                     raise RuntimeError(path)
@@ -251,6 +263,8 @@ def main():
             code = 0
         finally:        # penceresiz exe hata kutusu açıp beklemesin
             os._exit(code)
+    if "--kaldir" in sys.argv and FROZEN:
+        return kaldir.main()
     app.DATA.mkdir(parents=True, exist_ok=True)
     if sys.stdout is None:
         log = app.DATA / "log.txt"

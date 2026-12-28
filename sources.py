@@ -257,6 +257,29 @@ def price_low(title, appid=None):
     return {"price": float(low["price"]), "date": low.get("date")} if low.get("price") else None
 
 
+def media(title, appid=None):
+    """Steam'deki fragman, ekran görüntüleri ve kısa tanıtım; oyun Steam'de yoksa None."""
+    same = lambda a, b: re.sub(r"\W", "", a).lower() == re.sub(r"\W", "", b).lower()
+    if not appid:
+        q = urllib.parse.urlencode({"term": title, "l": "english", "cc": "TR"})
+        rows = fetch("https://store.steampowered.com/api/storesearch/?" + q, 0).get("items", [])
+        appid = next((int(i["id"]) for i in rows if same(i["name"], title)), None)
+        if not appid:
+            return None
+    d = (fetch(f"https://store.steampowered.com/api/appdetails?appids={appid}&cc=TR&l=turkish", 0) or {}).get(str(appid)) or {}
+    d = d.get("data") if d.get("success") else None
+    if not d:
+        return None
+    adult = bool({3, 4} & set((d.get("content_descriptors") or {}).get("ids") or []))       # cinsel içerik: görüntü gösterilmez
+    movies = sorted((m for m in d.get("movies") or [] if m.get("hls_h264")), key=lambda m: not m.get("highlight"))
+    return {
+        "url": f"https://store.steampowered.com/app/{appid}/", "adult": adult,
+        "desc": html.unescape(d.get("short_description") or ""),
+        "video": None if adult or not movies else {"name": movies[0]["name"], "poster": movies[0].get("thumbnail") or "", "hls": movies[0]["hls_h264"]},
+        "shots": [] if adult else [{"thumb": s["path_thumbnail"], "full": s["path_full"]} for s in (d.get("screenshots") or [])[:10]],
+    }
+
+
 def cheapshark_deals(sid):
     out = []
     for page in range(CHEAPSHARK_PAGES.get(sid, CHEAPSHARK_DEFAULT_PAGES)):

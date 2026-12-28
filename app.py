@@ -22,7 +22,7 @@ import account
 import library
 import sources
 
-VERSION = "1.6.1"
+VERSION = "1.7.0"
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
 # Paketlenmiş uygulama verisini kullanıcı klasöründe tutar; güncelleme silmesin.
@@ -107,6 +107,32 @@ def parse_time(value):
         return d.replace(tzinfo=d.tzinfo or timezone.utc).timestamp()
     except (AttributeError, ValueError):
         return None
+
+
+def clean_backup(data):
+    """Dosyadan gelen listeleri doğrular; tanınmayan ya da bozuk her şeyi atar."""
+    text = lambda v, n=200: v[:n] if isinstance(v, str) else ""
+    link = lambda v: v[:2000] if isinstance(v, str) and v.startswith("https://") else ""
+    number = lambda v, top: v if type(v) in (int, float) and math.isfinite(v) and 0 <= v <= top else 0
+    if not isinstance(data, dict) or data.get("app") != "Ganimet":
+        raise ValueError("Bu dosya Ganimet’ten kaydedilmemiş.")
+    rows = lambda k: ((i, r) for i, r in (data[k].items() if isinstance(data.get(k), dict) else ())
+                      if re.fullmatch(r"[0-9a-f]{12}", i) and isinstance(r, dict) and text(r.get("title")))
+    favs, claims = {}, {}
+    for i, r in rows("favs"):
+        favs[i] = {"title": text(r["title"]), "appid": r["appid"] if type(r.get("appid")) is int else None}
+        if number(r.get("target"), 1000):
+            favs[i]["target"] = r["target"]
+    for i, r in rows("claims"):
+        claims[i] = {"title": text(r["title"]), "appid": r["appid"] if type(r.get("appid")) is int else None, "store": text(r.get("store")),
+                     "url": link(r.get("url")), "worth": number(r.get("worth"), 1e5), "img": link(r.get("img")), "thumb": link(r.get("thumb")),
+                     "at": int(number(r.get("at"), 4e9))}
+    settings = data.get("settings") if isinstance(data.get("settings"), dict) else {}
+    return favs, claims, {k: v for k, v in settings.items() if valid_setting(k, v)}
+
+
+def valid_setting(k, v):
+    return k in ("free", "wish") and type(v) is bool or k == "remind" and type(v) is int and v in REMIND_HOURS
 
 
 def pending(o, now):
@@ -226,6 +252,7 @@ class Store:
         self.claims = load("claims.json", {})   # "Aldım" denenler: oyun kimliği -> {title, appid, store, worth, img, url, at}
         self.settings = {**SETTINGS, **load("settings.json", {})}
         self.lows, self.lows_pause = load("lows.json", {}), 0
+        self.media_cache = {}
         self.lock = threading.RLock()
         self.notify_lock = threading.Lock()
         self.games, self.rev, self.next_change = [], 0, math.inf
@@ -331,6 +358,32 @@ class Store:
                                        "worth": g["base"] or g.get("worth") or 0, "img": g["img"], "thumb": g["thumb"], "at": int(time.time())}
             self.claims = claims
             save("claims.json", claims)
+
+    def backup(self):
+        """Başka bilgisayara taşınacak listeler. Steam hesabı ve anahtarı bilerek dışarıda."""
+        return {"app": "Ganimet", "version": VERSION, "favs": self.favs, "claims": self.claims, "settings": self.settings}
+
+    def restore(self, data):
+        """Dosyadakileri var olanlara ekler; aynı oyun ikisinde de varsa buradaki kalır."""
+        favs, claims, settings = clean_backup(data)
+        with self.lock:
+            new = set(favs) - set(self.favs), set(claims) - set(self.claims)
+            self.favs, self.claims = {**favs, **self.favs}, {**claims, **self.claims}
+            save("favs.json", self.favs)
+            save("claims.json", self.claims)
+        self.set_settings(settings)
+        threading.Thread(target=self.sync_hearts, args=(new[0],), daemon=True).start()
+        return {"favs": len(new[0]), "claims": len(new[1])}
+
+    def media(self, title, appid):
+        """Fragman ve görüntüler; uygulama açık kaldıkça saklanır."""
+        key = str(appid or norm(title))
+        if key not in self.media_cache:
+            found = sources.media(title, appid)
+            if len(self.media_cache) > 300:
+                self.media_cache = {}
+            self.media_cache[key] = found
+        return self.media_cache[key]
 
     def set_settings(self, new):
         with self.lock:
@@ -630,7 +683,7 @@ DONE = """<!DOCTYPE html><html lang="tr"><meta charset="utf-8"><title>Ganimet</t
 
 
 class Handler(BaseHTTPRequestHandler):
-    TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml"}
+    TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml", ".woff2": "font/woff2"}
 
     def log_message(self, *a):
         pass
@@ -672,6 +725,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, STORE.claims)
             if url.path == "/api/settings":
                 return self.send(200, self.settings())
+            if url.path == "/api/backup":
+                return self.send(200, STORE.backup())
+            if url.path == "/api/media":
+                appid = p.get("appid", "")
+                return self.send(200, {"media": STORE.media(p.get("title", "")[:200], int(appid) if appid.isdigit() else None)})
             if url.path == "/api/low":
                 appid = p.get("appid", "")
                 return self.send(200, {"low": STORE.low(p.get("title", "")[:200], int(appid) if appid.isdigit() else None)})
@@ -736,7 +794,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 new = json.loads(self.rfile.read(min(int(size), 1000)))
                 ok = isinstance(new, dict) and all(
-                    k in ("free", "wish", "autostart") and type(v) is bool or k == "remind" and type(v) is int and v in REMIND_HOURS for k, v in new.items())
+                    k == "autostart" and type(v) is bool or valid_setting(k, v) for k, v in new.items())
             except ValueError:
                 ok = False
             if not ok:
@@ -746,6 +804,13 @@ class Handler(BaseHTTPRequestHandler):
                 HOOKS["toggle_autostart"]()
             STORE.set_settings(new)
             return self.send(200, self.settings())
+        if self.path == "/api/restore":
+            size = self.headers.get("Content-Length", "0")
+            try:
+                return self.send(200, STORE.restore(json.loads(self.rfile.read(min(int(size), 8 << 20)))))
+            except (ValueError, RecursionError) as e:
+                text = str(e) if str(e).startswith("Bu dosya") else "Dosya okunamadı. Ganimet’ten kaydettiğin dosyayı seç."
+                return self.send(400, {"error": text})
         if self.path == "/api/settings/test":
             threading.Thread(target=toast, args=("Bildirimler çalışıyor", "Ganimet sana buradan haber verecek."), daemon=True).start()
             return self.send(202, {"ok": True})

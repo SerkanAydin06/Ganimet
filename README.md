@@ -12,6 +12,7 @@ Steam, Epic Games, GOG ve diğer mağazalardaki bedava ve indirimli oyunları te
 - İndirimde olmayan oyunlar için de mağazalarda canlı arama
 - Steam ile giriş: istek listendeki indirimler, isteğe bağlı olarak sahip olduğun oyunlar
 - Tek istek listesi: kalple eklediğin oyunlar ve Steam istek listen, bütün mağazalarda birlikte takip edilir
+- Fragman ve ekran görüntüleri, oyunun ayrıntılarında
 - Oyunun kayıtlı en düşük fiyatı (ABD mağazaları) ve hedef fiyata inince bildirim
 - Bu bilgisayarda kurulu Epic ve Steam oyunlarını işaretleme (dosyalar yalnızca okunur, bir yere gönderilmez)
 - Yeni bedava oyunlar ve istek listesi indirimleri için Windows bildirimi
@@ -23,7 +24,9 @@ Windows 11 ile denendi.
 
 [**Ganimet-Kurulum.exe dosyasını indir**](https://github.com/SerkanAydin06/Ganimet/releases/latest/download/Ganimet-Kurulum.exe) ve çalıştır. Yönetici izni ya da başka bir program gerekmez. Dosya dijital olarak imzalı olmadığı için Windows uyarı gösterebilir.
 
-Uygulama yeni sürümleri saatte bir denetler, kendisi indirir; açılışta ya da pencere kapalıyken sormadan kurar. Kullandığın sürüm ve güncel olup olmadığı sol altta yazar. Windows ile birlikte başlar; bunu tepsi simgesinin menüsünden kapatabilirsin.
+Uygulama yeni sürümleri saatte bir denetler, kendisi indirir; açılışta ya da pencere kapalıyken sormadan kurar. Kullandığın sürüm ve güncel olup olmadığı sol altta yazar. Windows ile birlikte başlar; bunu Ayarlar'dan kapatabilirsin.
+
+Başka bilgisayara geçerken Ayarlar'daki **Dosyaya kaydet** ile istek listeni ve aldıklarını taşıyabilirsin. Kaldırmak için Windows Ayarları > Uygulamalar > Yüklü uygulamalar listesinden Ganimet'i seç.
 
 ## Geliştirme
 
@@ -46,6 +49,8 @@ Mağazaların istek sınırları olduğu için ilk tarama parça parça ilerler.
 
 Steam, GOG, Epic Games, [CheapShark](https://www.cheapshark.com), [GamerPower](https://www.gamerpower.com) ve [ExchangeRate-API](https://www.exchangerate-api.com). Bazı mağaza adresleri resmi olarak belgelenmemiştir ve değişebilir. CheapShark'tan gelen fiyatlar ABD fiyatıdır.
 
+Yazı tipi: [Archivo](https://github.com/Omnibus-Type/Archivo), SIL Open Font License 1.1 (`web/OFL.txt`).
+
 Bu proje adı geçen mağazalarla bağlantılı değildir.
 
 ## Dosyalar
@@ -55,6 +60,7 @@ Bu proje adı geçen mağazalarla bağlantılı değildir.
 | `desktop.py` | Uygulama penceresi, tepsi simgesi, Windows ile başlatma |
 | `update.py` | Kendi kendini güncelleme |
 | `kurulum.py` | Kurulum programı |
+| `kaldir.py` | Kaldırma |
 | `paketle.py` | Uygulamayı ve kurulum dosyasını üretir |
 | `app.py` | Yerel sunucu, tarama zamanlaması, bildirimler |
 | `sources.py` | Mağaza kaynakları |
