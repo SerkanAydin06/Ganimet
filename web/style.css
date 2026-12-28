@@ -176,6 +176,12 @@ dialog[open] { animation: rise .22s cubic-bezier(.2,.8,.3,1); } @keyframes rise 
 .offers li:first-child .cta { background: var(--tag); color: var(--on-tag); } .offers li:first-child .cta.free { background: var(--free); color: var(--on-free); }
 .note { font-size: 13.5px; color: var(--soft); max-width: 66ch; }
 
+.track { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px 28px; margin-bottom: 18px; } .track small { display: block; margin-top: 4px; color: var(--soft); font-size: 13px; }
+.track label { font-weight: 650; } .track .field { margin-top: 6px; } .track .note { margin-top: 8px; } .goal { color: var(--ink); font-weight: 650; }
+@media (max-width: 640px) { .track { grid-template-columns: minmax(0, 1fr); } }
+
+.installing { position: fixed; z-index: 50; left: 50%; bottom: 28px; transform: translateX(-50%); width: max-content; max-width: calc(100vw / var(--z) - 32px); padding: 14px 20px; border-radius: 12px; background: var(--free); color: var(--on-free); font-weight: 650; box-shadow: var(--shadow); }
+
 /* ---- masaüstü uygulaması: solda sabit menü ---- */
 .tabs svg { display: none; }
 .app { user-select: none; } .app input { user-select: text; }

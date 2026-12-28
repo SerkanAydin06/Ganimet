@@ -35,6 +35,7 @@ const tag = (g, cls = "") => g.soon ? `<span class="tag ${cls}">Yakında</span>`
 const picture = (g, src, cls = "") => src || g.thumb
   ? `<img src="${link(src || g.thumb)}" data-alt="${link(g.thumb)}" data-name="${esc(g.title)}" alt="" loading="lazy" class="${cls}">`
   : `<div class="noimg">${esc(g.title)}</div>`;
+const favOf = g => favs[g.id] || g.appid && Object.values(favs).find(f => f.appid === g.appid) || null;
 const isFav = g => g.id in favs || !!g.appid && heartApps.has(g.appid);
 const heart = g => `<button class="heart" data-fav="${g.id}" aria-pressed="${isFav(g)}" title="İstek listesi" aria-label="${esc(g.title)}: istek listesinde">${HEART}</button>`;
 function setFavs(f) { favs = f; heartApps = new Set(Object.values(f).map(x => x.appid).filter(Boolean)); }
@@ -62,9 +63,10 @@ function card(g) {
     : g.free ? (worth ? `<s>${money(worth)}</s>` : "")
     : !g.price ? "<strong>Ücretsiz oyun</strong>"
     : `<strong>${money(g.price)}</strong>${g.pct > 0 ? `<s>${money(g.base)}</s>` : ""}`;
+  const goal = state.view === "istek" && favOf(g)?.target;
   return `<article class="card"><div class="art">${picture(g, g.img)}${g.owned ? '<span class="mine">Kütüphanende</span>' : g.wish && state.view !== "istek" ? '<span class="mine">İstek listende</span>' : ""}</div>${heart(g)}
     <h3><button data-open="${g.id}">${esc(g.title)}</button></h3>
-    <p class="meta">${[ratingHtml(g), esc(where)].filter(Boolean).join(" · ")}</p>
+    <p class="meta">${[goal && `<b class="goal">Hedef ${money(goal)}</b>`, ratingHtml(g), esc(where)].filter(Boolean).join(" · ")}</p>
     <div class="price">${tag(g)}${price}</div></article>`;
 }
 
@@ -233,12 +235,54 @@ function detail(id) {
     <h2 id="dTitle">${esc(g.title)}</h2><div class="facts">${facts.map(f => `<span>${f}</span>`).join("")}</div>
     ${g.desc && g.desc !== g.title ? `<p class="desc">${esc(g.desc)}</p>` : ""}
     <ul class="offers">${g.offers.map(row).join("")}</ul>
+    ${g.free || !g.price ? "" : '<div class="track"><p id="low" aria-live="polite">Fiyat geçmişine bakılıyor…</p><div id="target"></div></div>'}
     ${g.offers.some(o => o.region === "US") ? '<p class="note">ABD fiyatı yazan mağazalarda Türkiye fiyatı farklı olabilir. Ödemeden önce mağaza sayfasında kontrol et.</p>' : ""}
     ${cur === "TRY" ? '<p class="note">TL tutarları güncel kurla hesaplanır, vergi ve kart masrafı dahil değildir.</p>' : ""}
     <p style="margin-top:20px"><button class="ghost" data-close>Kapat</button></p></div>`;
   if (!d.open) d.showModal();
   d.scrollTop = 0;
+  drawTarget();
+  if ($("#low")) showLow(g);
 }
+async function showLow(g) {
+  let text;
+  try {
+    const { low } = await api("/api/low?" + new URLSearchParams({ title: g.title, appid: g.appid || "" }));
+    if (!low) text = "Bu oyun için kayıtlı fiyat geçmişi yok.";
+    else {
+      const when = low.date ? new Date(low.date * 1000).toLocaleDateString("tr-TR", { month: "long", year: "numeric" }) : "";
+      const verdict = g.price < low.price - 0.004 ? "Şu anki fiyat bundan da ucuz." : g.price < low.price + 0.01 ? "Şu an en düşük seviyesinde." : `Şu anki fiyat ${money(g.price - low.price)} daha pahalı.`;
+      text = `<b>Kayıtlı en düşük fiyat: ${money(low.price)}</b>${when ? ` (${when})` : ""}. <span class="${g.price < low.price + 0.01 ? "good" : ""}">${verdict}</span><small>Geçmiş, ABD mağazalarının fiyatlarına dayanır.</small>`;
+    }
+  } catch { text = "Fiyat geçmişi şu an alınamadı."; }
+  if (open === g.id && $("#low")) $("#low").innerHTML = text;
+}
+const unit = () => cur === "TRY" && rate ? rate : 1;
+function drawTarget(note = "") {
+  const box = $("#target"), g = known.get(open);
+  if (!box || !g) return;
+  const goal = favOf(g)?.target;
+  note ||= goal ? g.price <= goal ? "Şu an zaten bu fiyatın altında. Daha da düşerse haber veririz." : `Fiyat ${money(goal)} ya da altına inince bildirim gelir.` : "";
+  box.innerHTML = `<form id="targetForm"><label for="goal">Hedef fiyat (${unit() === 1 ? "$" : "TL"})</label>
+    <div class="field"><input id="goal" inputmode="decimal" autocomplete="off" placeholder="Örneğin ${unit() === 1 ? "5" : nf.format(Math.round(5 * rate))}" value="${goal ? String(unit() === 1 ? goal : Math.round(goal * rate)).replace(".", ",") : ""}">
+    <button class="ghost">${goal ? "Değiştir" : "Haber ver"}</button>${goal ? '<button type="button" class="ghost" data-notarget>Kaldır</button>' : ""}</div></form>${note ? `<p class="note" role="status">${esc(note)}</p>` : ""}`;
+}
+function saveTarget(target) {
+  const g = known.get(open);
+  return sendHearts("target", [{ id: g.id, title: g.title, appid: g.appid, target }]).then(() => {
+    drawTarget(target ? "" : "Hedef kaldırıldı. Oyun istek listende, her indirimde haber veririz.");
+    $$("[data-fav]").forEach(b => b.setAttribute("aria-pressed", isFav(known.get(b.dataset.fav))));
+    firstPage = "";
+    if (state.view === "istek") load();
+    poll();
+  }).catch(() => drawTarget("Hedef kaydedilemedi. Yeniden dene."));
+}
+document.addEventListener("submit", e => {
+  if (e.target.id !== "targetForm") return;
+  e.preventDefault();
+  const v = parseFloat($("#goal").value.replace(/\s/g, "").replace(/\.(?=\d{3}\b)/g, "").replace(",", ".")) / unit();
+  if (v >= 0.01 && v <= 1000) saveTarget(v); else drawTarget("0’dan büyük bir fiyat yaz.");
+});
 
 // ---------------------------------------------------------------- durum
 let polling, genres;
@@ -269,12 +313,14 @@ async function poll() {
     }
   } catch { lastUpdate = null; $("#refresh").className = "refresh warn"; $("#refresh span").textContent = "Bağlantı yok"; }
   clearTimeout(polling);
-  polling = setTimeout(poll, ["checking", "downloading"].includes(status?.updateState) ? 1200 : status?.busy.length ? 3000 : document.documentElement.classList.contains("app") && !status?.account ? 5000 : 20000);
+  polling = setTimeout(poll, ["checking", "downloading", "installing"].includes(status?.updateState) ? 1200 : status?.busy.length ? 3000 : document.documentElement.classList.contains("app") && !status?.account ? 5000 : 20000);
 }
 
 function drawVersion() {
   const s = status.updateState, at = status.updateChecked && new Date(status.updateChecked * 1000).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" });
-  const text = status.update ? `${status.update} kurulmaya hazır` : { checking: "Denetleniyor…", downloading: "Yeni sürüm indiriliyor…",
+  $("#installing").hidden = s !== "installing";
+  $("#installing").textContent = s === "installing" ? `Yeni sürüm (${status.update}) kuruluyor. Ganimet birazdan kendiliğinden yeniden açılacak.` : "";
+  const text = s === "installing" ? "Kuruluyor…" : status.update ? `${status.update} kurulmaya hazır` : { checking: "Denetleniyor…", downloading: "Yeni sürüm indiriliyor…",
     current: `Güncel, son denetim ${at}`, error: "Denetlenemedi, yeniden dene" }[s] || "";
   $("#check b").textContent = "Sürüm " + status.version;
   if ($("#check small").textContent !== text) $("#check small").textContent = text;
@@ -334,12 +380,14 @@ document.addEventListener("click", e => {
     const g = known.get(d.fav);
     sendHearts(isFav(g) ? "remove" : "add", [{ id: g.id, title: g.title, appid: g.appid }]).then(() => {
       $$("[data-fav]").forEach(b => b.setAttribute("aria-pressed", isFav(known.get(b.dataset.fav))));
+      drawTarget();
       firstPage = "";       // kalp durumu değişti, liste yeniden çizilebilsin
       if (state.view === "istek") load();
       poll();
     }).catch(() => {});
   } else if (d.unfav) sendHearts("remove", [{ id: d.unfav, title: "", appid: favs[d.unfav]?.appid }]).then(() => { load(); poll(); }).catch(() => {});
   else if (d.open) detail(d.open);
+  else if ("notarget" in d) saveTarget(null);
   else if ("close" in d) t.closest("dialog").close();
   else if (t.id === "account") accountDialog();
   else if (d.acc) d.acc === "nokey" ? accountAction("key", "") : accountAction(d.acc);

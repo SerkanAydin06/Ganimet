@@ -17,6 +17,8 @@ RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 FROZEN = getattr(sys, "frozen", False)
 ICON = app.ROOT / "icon.ico"
 UPDATE_EVERY = 3600
+OPENING = 90            # pencere açılalı bu kadar saniye geçmediyse güncelleme sormadan kurulur
+RECHECK = 600           # pencere yeniden gösterilince bu kadar eski denetim tazelenir
 CAPTION = {"dark": (0x11141F, 0xF4F2EC), "light": (0xECEEF3, 0x171B29)}
 
 
@@ -76,7 +78,7 @@ class Desktop:
         from PIL import Image
 
         self.server, self.webview, self.quitting = server, webview, False
-        self.visible = not hidden
+        self.visible, self.opened = not hidden, time.time()
         self.prefs = app.load("window.json", {})
         wide, tall = work_area()
         self.window = webview.create_window(
@@ -109,8 +111,8 @@ class Desktop:
         self.server.shutdown()
 
     def watch_updates(self):
-        """Yeni sürümü sessizce indirir; pencere kapalıyken kendiliğinden kurar."""
-        time.sleep(8)
+        """Yeni sürümü sessizce indirir; açılışta ya da pencere kapalıyken kendiliğinden kurar."""
+        time.sleep(3)
         update.cleanup()
         self.tell_updated()
         checked = 0
@@ -127,7 +129,10 @@ class Desktop:
                     app.UPDATE["state"] = "error"
                     print("Güncelleme denetlenemedi:", e, file=sys.stderr)
                 app.UPDATE["checked"] = time.time()
-            if app.UPDATE["ready"] and not self.visible:
+            if app.UPDATE["ready"] and (not self.visible or time.time() - self.opened < OPENING):
+                if self.visible:        # pencerede "kuruluyor" yazısı görünsün
+                    app.UPDATE["state"] = "installing"
+                    time.sleep(4)
                 self.update()
                 return
             self.check.wait(5)
@@ -153,7 +158,10 @@ class Desktop:
         self.quit()
 
     def show(self):
-        self.visible = True
+        if not self.visible:
+            self.visible, self.opened = True, time.time()
+            if FROZEN and time.time() - (app.UPDATE["checked"] or 0) > RECHECK:
+                self.request_check()
         self.window.show()
         hwnd = self.handle()
         if hwnd:

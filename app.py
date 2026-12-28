@@ -22,7 +22,7 @@ import account
 import library
 import sources
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
 # Paketlenmiş uygulama verisini kullanıcı klasöründe tutar; güncelleme silmesin.
@@ -53,6 +53,7 @@ SOURCES[WISHLIST] = (lambda: STORE.sync_account(), 3600)
 HEARTS = "Kalpler"      # kalple eklenen oyunların güncel Steam fiyatı
 SOURCES[HEARTS] = (lambda: account.wishlist_offers(STORE.heart_appids()), 3600)
 BLOCK_PAUSE = 20 * 60   # 429 sonrası en az bekleme
+LOW_KEEP = 24 * 3600     # en düşük fiyat bilgisini saklama süresi
 RETRY_AFTER = 10 * 60   # hata veren kaynağı yeniden deneme
 
 
@@ -159,6 +160,21 @@ class Me:
     def wants(self, g):
         return g["appid"] in self.wish or self.fav(g)
 
+    def target(self, g):
+        f = self.favs.get(g["id"]) or g["appid"] and next((f for f in self.favs.values() if f.get("appid") == g["appid"]), None)
+        return f.get("target") if f else None
+
+    def due(self, g):
+        """Bildirime değer mi: hedef varsa fiyat ona inince, yoksa her indirimde."""
+        if g["soon"] or not self.wants(g):
+            return False
+        goal = self.target(g)
+        return g["price"] <= goal if goal else g["pct"] > 0
+
+    def key(self, g):
+        goal = self.target(g)
+        return f"hedef:{g['id']}:{goal}:{g['price']}" if goal else f"istek:{g['id']}:{g['pct']}"
+
     def owned(self, g):
         return g["appid"] in self.own or bool(self.titles) and norm(g["title"]) in self.titles
 
@@ -178,6 +194,7 @@ class Store:
         self.account = load("account.json", {})
         self.favs = load("favs.json", {})       # oyun kimliği -> {title, appid}
         self.installed = ((), ())
+        self.lows, self.lows_pause = load("lows.json", {}), 0
         self.lock = threading.RLock()
         self.notify_lock = threading.Lock()
         self.games, self.rev, self.next_change = [], 0, math.inf
@@ -277,16 +294,47 @@ class Store:
             for f in items:
                 appid = f["appid"] or known.get(f["id"], {}).get("appid")
                 if on:
-                    self.favs[f["id"]] = {"title": f["title"], "appid": appid}
+                    self.favs[f["id"]] = {**self.favs.get(f["id"], {}), "title": f["title"], "appid": appid}
                 else:
                     self.favs = {k: v for k, v in self.favs.items() if k != f["id"] and not (appid and v.get("appid") == appid)}
             save("favs.json", self.favs)
         threading.Thread(target=self.sync_hearts, args=({f["id"] for f in items} if on else set(),), daemon=True).start()
 
+    def set_target(self, item, goal):
+        """Hedef fiyatı kaydeder; oyun listede yoksa ekler. goal None ise hedefi kaldırır."""
+        with self.lock:
+            key = item["id"] if item["id"] in self.favs else next(
+                (k for k, v in self.favs.items() if item["appid"] and v.get("appid") == item["appid"]), item["id"])
+            entry = {"title": item["title"], "appid": item["appid"], **self.favs.get(key, {})}
+            entry.pop("target", None)
+            self.favs = {**self.favs, key: {**entry, "target": goal} if goal else entry}
+            save("favs.json", self.favs)
+        threading.Thread(target=self.sync_hearts, args=({item["id"]},), daemon=True).start()
+
+    def low(self, title, appid):
+        """Oyunun kayıtlı en düşük fiyatı; bir gün saklanır. Servis sınır koyarsa bir süre sorulmaz."""
+        key, now = str(appid or norm(title)), time.time()
+        old = self.lows.get(key)
+        if old and now - old["at"] < LOW_KEEP:
+            return old["low"]
+        if now < self.lows_pause:
+            raise RuntimeError("fiyat geçmişi servisi meşgul")
+        try:
+            low = sources.price_low(title, appid)
+        except Exception as e:
+            if getattr(e, "code", None) == 429:
+                self.lows_pause = now + BLOCK_PAUSE
+            raise
+        with self.lock:
+            self.lows = {k: v for k, v in self.lows.items() if now - v["at"] < LOW_KEEP} | {key: {"at": now, "low": low}}
+            save("lows.json", self.lows)
+        return low
+
     def mute(self, fresh):
         """Kalplenirken zaten görünen indirim için ayrıca bildirim gitmesin."""
         with self.notify_lock:
-            keys = {self.deal_key(g) for g in self.games if g["id"] in fresh and g["pct"] > 0}
+            me = self.me()
+            keys = {me.key(g) for g in self.games if g["id"] in fresh and me.due(g)}
             seen = load("seen.json", None)
             if keys and seen is not None:
                 save("seen.json", sorted(set(seen) | keys))
@@ -306,10 +354,6 @@ class Store:
         self.mute(fresh)        # fiyatı ancak şimdi gelenler için
         self.fetch_assets()
         self.persist()
-
-    @staticmethod
-    def deal_key(g):
-        return f"istek:{g['id']}:{g['pct']}"
 
     def resync(self):
         self.updated.pop(WISHLIST, None)
@@ -356,7 +400,7 @@ class Store:
                        if g["free"] and not g["soon"] and g["kind"] == "game"
                        for o in g["offers"] if o["price"] == 0 and o["store"] not in QUIET_STORES}
             me = self.me()
-            deals = {self.deal_key(g): g for g in self.games if me.wants(g) and g["pct"] > 0 and not g["soon"]}
+            deals = {me.key(g): g for g in self.games if me.due(g)}
             current = {k: g for k, g in current.items() if not me.wants(g)}     # bunların kendi bildirimi var
             new_deals = [g for k, g in deals.items() if k not in (seen or [])]
             if new_deals:
@@ -365,11 +409,17 @@ class Store:
                 seen = load("seen.json", seen)
                 if len(new_deals) > 3:
                     top = sorted(new_deals, key=lambda g: -g["pct"])[:3]
-                    toast(f"İstek listende {len(new_deals)} oyun indirimde", ", ".join(f"{g['title']} %{g['pct']}" for g in top))
+                    toast(f"İstek listende {len(new_deals)} oyun ucuzladı", ", ".join(f"{g['title']} ${g['price']:.2f}" for g in top))
                 else:
                     for g in new_deals:
-                        shop = g["offers"][0]["store"]
-                        toast(f"İstek listenden: {g['title']}", f"{shop} üzerinde şu an bedava." if g["free"] else f"{shop}: %{g['pct']} indirimle ${g['price']:.2f}")
+                        best, goal = g["offers"][0], me.target(g)
+                        shop, us = best["store"], " (ABD fiyatı)" if best["region"] == "US" else ""
+                        if g["free"]:
+                            toast(f"İstek listenden: {g['title']}", f"{shop} üzerinde şu an bedava.")
+                        elif goal:
+                            toast(f"Hedef fiyata indi: {g['title']}", f"{shop}: ${g['price']:.2f}{us}. Hedefin ${goal:.2f} idi.")
+                        else:
+                            toast(f"İstek listenden: {g['title']}", f"{shop}: %{g['pct']} indirimle ${g['price']:.2f}{us}")
             fresh = {k: g for k, g in current.items() if k not in (seen or [])}
             if not fresh:
                 return
@@ -519,6 +569,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, query(STORE.current(), p, STORE.me()))
             if url.path == "/api/hearts":
                 return self.send(200, STORE.favs)
+            if url.path == "/api/low":
+                appid = p.get("appid", "")
+                return self.send(200, {"low": STORE.low(p.get("title", "")[:200], int(appid) if appid.isdigit() else None)})
             if url.path == "/api/status":
                 return self.send(200, self.status())
             if url.path == "/auth/steam":
@@ -556,14 +609,21 @@ class Handler(BaseHTTPRequestHandler):
             if not STORE.busy:
                 threading.Thread(target=STORE.refresh, args=(True,), daemon=True).start()
             return self.send(202, {"ok": True})
-        if self.path in ("/api/hearts/add", "/api/hearts/remove"):
+        if self.path in ("/api/hearts/add", "/api/hearts/remove", "/api/hearts/target"):
             size = self.headers.get("Content-Length", "0")
             try:
+                body = json.loads(self.rfile.read(min(int(size), 1 << 20)))
                 items = [{"id": f["id"], "title": str(f["title"])[:200], "appid": f["appid"] if type(f.get("appid")) is int else None}
-                         for f in json.loads(self.rfile.read(min(int(size), 1 << 20))) if re.fullmatch(r"[0-9a-f]{12}", f["id"])]
+                         for f in body if re.fullmatch(r"[0-9a-f]{12}", f["id"])]
             except (ValueError, KeyError, TypeError):
                 return self.send(400, {"error": "geçersiz istek"})
-            STORE.set_hearts(items, self.path.endswith("add"))
+            if self.path.endswith("target"):
+                goal = body[0].get("target") if len(items) == len(body) == 1 else ""
+                if goal is not None and not (type(goal) in (int, float) and 0 < goal <= 1000):
+                    return self.send(400, {"error": "Hedef 0 ile 1000 dolar arasında olmalı."})
+                STORE.set_target(items[0], round(goal, 2) if goal else None)
+            else:
+                STORE.set_hearts(items, self.path.endswith("add"))
             return self.send(200, STORE.favs)
         if self.path == "/api/account/logout":
             STORE.logout()
@@ -642,7 +702,7 @@ def start(port, notify=True, desktop=False):
 
 ARGS = argparse.Namespace(port=PORT, notify=False, desktop=False)
 HOOKS = {}      # masaüstü penceresi "show", "quit" ve "update" işlevlerini buraya koyar
-# ready: kurulmayı bekleyen sürüm; state: checking, downloading, current, error; checked: son denetim
+# ready: kurulmayı bekleyen sürüm; state: checking, downloading, installing, current, error; checked: son denetim
 UPDATE = {"ready": None, "state": None, "checked": None}
 
 if __name__ == "__main__":

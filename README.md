@@ -10,6 +10,7 @@ Steam, Epic Games, GOG ve diğer mağazalardaki bedava ve indirimli oyunları te
 - İndirimde olmayan oyunlar için de mağazalarda canlı arama
 - Steam ile giriş: istek listendeki indirimler, isteğe bağlı olarak sahip olduğun oyunlar
 - Tek istek listesi: kalple eklediğin oyunlar ve Steam istek listen, bütün mağazalarda birlikte takip edilir
+- Oyunun kayıtlı en düşük fiyatı (ABD mağazaları) ve hedef fiyata inince bildirim
 - Bu bilgisayarda kurulu Epic ve Steam oyunlarını işaretleme (dosyalar yalnızca okunur, bir yere gönderilmez)
 - Yeni bedava oyunlar ve istek listesi indirimleri için Windows bildirimi
 - USD ve yaklaşık TL fiyat, açık ve koyu tema
@@ -20,7 +21,7 @@ Windows 11 ile denendi.
 
 [**Ganimet-Kurulum.exe dosyasını indir**](https://github.com/SerkanAydin06/Ganimet/releases/latest/download/Ganimet-Kurulum.exe) ve çalıştır. Yönetici izni ya da başka bir program gerekmez. Dosya dijital olarak imzalı olmadığı için Windows uyarı gösterebilir.
 
-Uygulama yeni sürümleri saatte bir denetler, kendisi indirir ve pencere kapalıyken kurar. Kullandığın sürüm ve güncel olup olmadığı sol altta yazar. Windows ile birlikte başlar; bunu tepsi simgesinin menüsünden kapatabilirsin.
+Uygulama yeni sürümleri saatte bir denetler, kendisi indirir; açılışta ya da pencere kapalıyken sormadan kurar. Kullandığın sürüm ve güncel olup olmadığı sol altta yazar. Windows ile birlikte başlar; bunu tepsi simgesinin menüsünden kapatabilirsin.
 
 ## Geliştirme
 

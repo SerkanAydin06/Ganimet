@@ -243,6 +243,20 @@ def _cheapshark(deals):
     return out
 
 
+def price_low(title, appid=None):
+    """Kayıtlı en düşük fiyat (ABD mağazaları): {price, date} ya da bilinmiyorsa None."""
+    base = "https://www.cheapshark.com/api/1.0/games?"
+    same = lambda a, b: re.sub(r"\W", "", a).lower() == re.sub(r"\W", "", b).lower()
+    found = fetch(base + urllib.parse.urlencode({"steamAppID": appid}), 0) if appid else []
+    if not found:
+        rows = fetch(base + urllib.parse.urlencode({"title": title, "exact": 1}), 0)
+        found = [r for r in rows if same(r["external"], title)]
+    if not found:
+        return None
+    low = fetch(base + urllib.parse.urlencode({"id": found[0]["gameID"]}), 0).get("cheapestPriceEver") or {}
+    return {"price": float(low["price"]), "date": low.get("date")} if low.get("price") else None
+
+
 def cheapshark_deals(sid):
     out = []
     for page in range(CHEAPSHARK_PAGES.get(sid, CHEAPSHARK_DEFAULT_PAGES)):
