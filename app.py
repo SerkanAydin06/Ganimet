@@ -22,7 +22,7 @@ import account
 import library
 import sources
 
-VERSION = "1.8.0"
+VERSION = "1.9.0"
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
 # Paketlenmiş uygulama verisini kullanıcı klasöründe tutar; güncelleme silmesin.
@@ -185,12 +185,13 @@ def group_offers(offers, assets):
             old["base"] = o["base"]
     out = []
     for g in groups.values():
-        a = assets.get(str(g["appid"])) or {}
+        a = assets.get(sources.asset_key(g["appid"], g["img"])) or {}
         if a.get("tr") is not None:
             g["tr"] = max(a["tr"], g["tr"] or 0)
         g["thumb"] = g["img"]
         g["img"] = a.get("img") or g["img"]
         g["hero"] = a.get("hero") or g["hero"] or g["img"]
+        g["img2"], g["hero2"] = a.get("img2") or "", a.get("hero2") or ""
         # Henüz başlamamış teklif bedava da olsa sona: en iyi fiyat şu an geçerli olandır.
         g["offers"] = sorted(g["offers"].values(), key=lambda x: (pending(x, now), x["price"], -x["pct"]))
         started = [o for o in g["offers"] if not pending(o, now)]
@@ -510,7 +511,9 @@ class Store:
 
     def fetch_assets(self):
         old = time.time() - ASSET_KEEP
-        missing = {g["appid"] for g in self.games if g["appid"] and self.assets.get(str(g["appid"]), {}).get("at", 0) < old}
+        have = lambda a: "img2" in a and a.get("at", 0) >= old      # img2: 1.9 öncesindeki kayıtlar küçük kapaklı
+        keys = {sources.asset_key(g["appid"], g["thumb"]) for g in self.games} - {""}
+        missing = {k for k in keys if not have(self.assets.get(k, {}))}
         if missing:
             found = sources.steam_assets(missing)
             with self.lock:

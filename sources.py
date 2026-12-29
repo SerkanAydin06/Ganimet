@@ -139,13 +139,22 @@ def steam_free():
     return [o for o in games + [e for e in every if e["appid"] not in ids] if o["price"] == 0 and o["pct"] == 100]
 
 
+PACK = re.compile(r"/steam/subs/(\d+)/")
+
+
+def asset_key(appid, img):
+    """Görsel kaydının anahtarı: oyunun numarası, paketlerde kapaktaki paket numarası."""
+    pack = PACK.search(img or "")
+    return "sub" + pack[1] if pack else str(appid or "")
+
+
 def steam_assets(appids):
-    """appid -> {img, hero, tr, at}; yeni oyunların görselleri yalnızca bu servisten bulunuyor."""
-    appids = list(appids)
+    """asset_key -> {img, img2, hero, hero2, tr, at}; img2 ve hero2 iki kat çözünürlüklü olanlar, yoksa boş."""
+    appids = [str(i) for i in appids]
     chunks = [appids[i:i + 100] for i in range(0, len(appids), 100)]
 
     def one(ids):
-        q = {"ids": [{"appid": i} for i in ids],
+        q = {"ids": [{"packageid": int(i[3:])} if i.startswith("sub") else {"appid": int(i)} for i in ids],
              "context": {"language": "english", "country_code": "TR"},
              "data_request": {"include_assets": True, "include_supported_languages": True}}
         try:
@@ -163,9 +172,11 @@ def steam_assets(appids):
             link = lambda f: "https://shared.fastly.steamstatic.com/store_item_assets/" + fmt.replace("${FILENAME}", f) if f else ""
             langs = it.get("supported_languages")
             tr = next((x for x in langs or [] if x.get("elanguage") == TURKISH), None)
-            found[str(it.get("appid"))] = {
-                "img": link(a.get("header")),
-                "hero": link(a.get("library_hero") or a.get("main_capsule")),
+            found[("sub" if it.get("item_type") == 1 else "") + str(it.get("id"))] = {
+                "img": link(a.get("main_capsule") or a.get("header")),
+                "img2": link(a.get("main_capsule_2x")) if a.get("main_capsule") else "",
+                "hero": link(a.get("library_hero") or a.get("main_capsule_2x") or a.get("main_capsule")),
+                "hero2": link(a.get("library_hero_2x")) if a.get("library_hero") else "",
                 "tr": 2 if tr and tr.get("full_audio") else 1 if tr else 0 if langs else None, "at": int(time.time()),
             }
         return found

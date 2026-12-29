@@ -7,7 +7,7 @@ asked = []
 def steam(url, retries=2):
     q = json.loads(urllib.parse.unquote(url.split("input_json=")[1])); assert q["data_request"]["include_supported_languages"]
     ids = [i["appid"] for i in q["ids"]]; asked.extend(ids)
-    return {"response": {"store_items": [{"appid": i, "assets": {"asset_url_format": "x/${FILENAME}", "header": "h"}, "supported_languages": langs[i]} for i in ids]}}
+    return {"response": {"store_items": [{"id": i, "appid": i, "assets": {"asset_url_format": "x/${FILENAME}", "header": "h"}, "supported_languages": langs[i]} for i in ids]}}
 sources.fetch = steam; s = app.STORE = app.Store()
 O = lambda t, i=None, **k: sources.offer(t, "GOG" if "tr" in k else "Steam", 5., 10., "https://a/", appid=i, **k)
 old = O("Eski", 1); del old["tr"]       # onceki surumun kaydi

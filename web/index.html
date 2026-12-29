@@ -51,59 +51,52 @@
   <section id="page" hidden></section>
 
   <div class="layout">
-    <aside id="filters" aria-label="Filtreler">
-      <fieldset>
-        <legend>Dil</legend>
-        <div class="chips" data-filter="tr">
-          <button data-v="">Hepsi</button><button data-v="1" title="Dil bilgisi Steam ve GOG’dan gelir; bilinmeyen oyunlar gizlenir">Türkçe</button>
+    <div id="filters" class="bar2" role="group" aria-label="Filtreler">
+      <div class="drop">
+        <button class="pick" data-drop="stores" aria-expanded="false" aria-controls="p-stores"><span>Mağaza</span><svg class="arr" viewBox="0 0 20 20" aria-hidden="true"><path d="m6 8 4 4 4-4"/></svg></button>
+        <div class="panel wide" id="p-stores" hidden><div id="stores" class="stores"></div></div>
+      </div>
+      <div class="drop">
+        <button class="pick" data-drop="pct" aria-expanded="false" aria-controls="p-pct"><span>İndirim</span><svg class="arr" viewBox="0 0 20 20" aria-hidden="true"><path d="m6 8 4 4 4-4"/></svg></button>
+        <div class="panel " id="p-pct" hidden><div class="chips" data-filter="pct"><button data-v="">Hepsi</button><button data-v="50">%50 ve üstü</button><button data-v="75">%75 ve üstü</button><button data-v="90">%90 ve üstü</button></div></div>
+      </div>
+      <div class="drop">
+        <button class="pick" data-drop="max" aria-expanded="false" aria-controls="p-max"><span>Fiyat</span><svg class="arr" viewBox="0 0 20 20" aria-hidden="true"><path d="m6 8 4 4 4-4"/></svg></button>
+        <div class="panel " id="p-max" hidden><div class="chips" data-filter="max"><button data-v="">Hepsi</button><button data-v="2"></button><button data-v="5"></button><button data-v="10"></button><button data-v="20"></button></div></div>
+      </div>
+      <div class="drop">
+        <button class="pick" data-drop="rating" aria-expanded="false" aria-controls="p-rating"><span>Puan</span><svg class="arr" viewBox="0 0 20 20" aria-hidden="true"><path d="m6 8 4 4 4-4"/></svg></button>
+        <div class="panel " id="p-rating" hidden><div class="chips" data-filter="rating"><button data-v="">Hepsi</button><button data-v="70">%70 ve üstü</button><button data-v="80">%80 ve üstü</button><button data-v="90">%90 ve üstü</button></div></div>
+      </div>
+      <div class="drop">
+        <button class="pick" data-drop="genre" aria-expanded="false" aria-controls="p-genre"><span>Tür</span><svg class="arr" viewBox="0 0 20 20" aria-hidden="true"><path d="m6 8 4 4 4-4"/></svg></button>
+        <div class="panel mid2" id="p-genre" hidden><div class="chips two" id="genres" data-filter="genre"></div></div>
+      </div>
+      <div class="drop">
+        <button class="pick" data-drop="tr" aria-expanded="false" aria-controls="p-tr"><span>Dil</span><svg class="arr" viewBox="0 0 20 20" aria-hidden="true"><path d="m6 8 4 4 4-4"/></svg></button>
+        <div class="panel " id="p-tr" hidden><div class="chips" data-filter="tr"><button data-v="">Hepsi</button><button data-v="1">Türkçe destekli</button></div><p class="note">Dil bilgisi Steam ve GOG’dan gelir. Bilinmeyen oyunlar gizlenir.</p></div>
+      </div>
+      <div class="drop">
+        <button class="pick" data-drop="show" aria-expanded="false" aria-controls="p-show"><span>Göster</span><svg class="arr" viewBox="0 0 20 20" aria-hidden="true"><path d="m6 8 4 4 4-4"/></svg></button>
+        <div class="panel mid2" id="p-show" hidden>
+          <label class="opt"><span>Ek paketler ve oyun içi hediyeler</span><input type="checkbox" role="switch" id="dlc"></label>
+          <label class="opt" id="ownedBox" hidden><span>Sahip olduklarımı gizle</span><input type="checkbox" role="switch" id="hideowned"></label>
         </div>
-      </fieldset>
-      <fieldset>
-        <legend>Mağaza</legend>
-        <div id="stores" class="stores"></div>
-      </fieldset>
-      <fieldset>
-        <legend>En az indirim</legend>
-        <div class="chips" data-filter="pct">
-          <button data-v="">Hepsi</button><button data-v="50">%50</button><button data-v="75">%75</button><button data-v="90">%90</button>
-        </div>
-      </fieldset>
-      <fieldset>
-        <legend>En çok fiyat</legend>
-        <div class="chips" data-filter="max">
-          <button data-v="">Hepsi</button><button data-v="2"></button><button data-v="5"></button><button data-v="10"></button><button data-v="20"></button>
-        </div>
-      </fieldset>
-      <fieldset>
-        <legend>Oyuncu puanı</legend>
-        <div class="chips" data-filter="rating">
-          <button data-v="">Hepsi</button><button data-v="70">%70+</button><button data-v="80">%80+</button><button data-v="90">%90+</button>
-        </div>
-      </fieldset>
-      <fieldset>
-        <legend>Tür</legend>
-        <div class="chips" id="genres" data-filter="genre"></div>
-      </fieldset>
-      <label class="check"><input type="checkbox" id="dlc"> Ek paketleri ve oyun içi hediyeleri de göster</label>
-      <label class="check" id="ownedBox" hidden><input type="checkbox" id="hideowned"> Sahip olduğum oyunları gizle</label>
-      <button id="clear" class="link" hidden>Filtreleri temizle</button>
-    </aside>
+      </div>
+      <label class="sort"><span>Sırala</span>
+        <select id="sort">
+          <option value="onerilen">Önerilen</option>
+          <option value="indirim">En yüksek indirim</option>
+          <option value="ucuz">En ucuz</option>
+          <option value="puan">En yüksek puan</option>
+          <option value="populer">En çok oynanan</option>
+          <option value="yeni">En yeni</option>
+        </select>
+      </label>
+    </div>
 
     <section class="results">
-      <div class="head">
-        <p id="count" aria-live="polite"></p>
-        <button id="openFilters" class="ghost">Filtreler</button>
-        <label>Sırala
-          <select id="sort">
-            <option value="onerilen">Önerilen</option>
-            <option value="indirim">En yüksek indirim</option>
-            <option value="ucuz">En ucuz</option>
-            <option value="puan">En yüksek puan</option>
-            <option value="populer">En çok oynanan</option>
-            <option value="yeni">En yeni</option>
-          </select>
-        </label>
-      </div>
+      <div class="head"><p id="count" aria-live="polite"></p><button id="clear" class="link" hidden>Filtreleri temizle</button></div>
       <div id="grid" class="grid"></div>
       <div id="empty" class="empty" hidden></div>
       <div id="live" hidden><h2></h2><div class="grid"></div></div>
@@ -113,9 +106,9 @@
 </main>
 
 <div id="installing" class="installing" role="status" hidden></div>
-<dialog id="detail" aria-labelledby="dTitle"></dialog>
-<dialog id="acc" aria-labelledby="aTitle"></dialog>
-<dialog id="set" aria-labelledby="sTitle"></dialog>
+<dialog id="detail" autofocus aria-labelledby="dTitle"></dialog>
+<dialog id="acc" autofocus aria-labelledby="aTitle"></dialog>
+<dialog id="set" autofocus aria-labelledby="sTitle"></dialog>
 <div id="snack" class="snack" role="status" hidden></div>
 </body>
 </html>

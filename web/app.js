@@ -4,7 +4,7 @@ const link = u => /^https:\/\//.test(u) ? esc(u) : "#";
 const nf = new Intl.NumberFormat("tr-TR");
 const HEART = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16.5S3.5 12.7 3.5 8.2A3.6 3.6 0 0 1 10 6a3.6 3.6 0 0 1 6.5 2.2c0 4.500-6.500 8.300-6.500 8.300z"/></svg>';
 
-const PAGE = 48;
+const PAGE = 60;      // 2, 3, 4, 5 ve 6 sütuna tam bölünür
 const state = { view: "hepsi", stores: new Set(), pct: "", max: "", rating: "", genre: "", tr: "", dlc: false, hideowned: false, sort: "onerilen", q: "" };
 let claims = {}, settings = null;           // "Aldım" denen oyunlar ve ayarlar da sunucuda
 let favs = {}, heartApps = new Set();       // kalpler sunucuda durur: id -> {title, appid}
@@ -33,9 +33,20 @@ const ratingHtml = g => g.rating && g.reviews
 const tag = (g, cls = "") => g.soon ? `<span class="tag ${cls}">Yakında</span>`
   : g.free ? `<span class="tag free ${cls}">Bedava</span>`
   : g.pct > 0 ? `<span class="tag ${cls}">%${g.pct}</span>` : "";
-const picture = (g, src, cls = "") => src || g.thumb
-  ? `<img src="${link(src || g.thumb)}" data-alt="${link(g.thumb)}" data-name="${esc(g.title)}" alt="" loading="lazy" class="${cls}">`
-  : `<div class="noimg">${esc(g.title)}</div>`;
+// Aynı görselin büyük hâli: ekran keskinse ya da kart büyükse tarayıcı onu seçer.
+function sharper(g, src) {
+  if (src === g.hero && g.hero2) return [1920, g.hero2, 3840, "100vw"];
+  const at = '(min-width: 2300px) 420px, 320px';
+  if (src === g.img && g.img2) return [616, g.img2, 1232, at];
+  if (src.includes("_product_card_v2_mobile_slider_639.jpg")) return [639, src.replace("_product_card_v2_mobile_slider_639.jpg", "_ggvgm_2x.jpg"), 1020, at];
+  if (/^https:\/\/cdn1\.epicgames\.com\/.*\?w=640&/.test(src)) return [640, src.replace("?w=640&", "?w=1280&"), 1280, at];
+}
+function picture(g, src) {
+  src ||= g.thumb;
+  if (!src) return `<div class="noimg">${esc(g.title)}</div>`;
+  const s = sharper(g, src);
+  return `<img src="${link(src)}" ${s ? `srcset="${link(src)} ${s[0]}w, ${link(s[1])} ${s[2]}w" sizes="${s[3]}"` : ""} data-alt="${link(g.thumb)}" data-name="${esc(g.title)}" alt="" loading="lazy" decoding="async">`;
+}
 const favOf = g => favs[g.id] || g.appid && Object.values(favs).find(f => f.appid === g.appid) || null;
 const isFav = g => g.id in favs || !!g.appid && heartApps.has(g.appid);
 const heart = g => `<button class="heart" data-fav="${g.id}" aria-pressed="${isFav(g)}" title="İstek listesi" aria-label="${esc(g.title)}: istek listesinde">${HEART}</button>`;
@@ -51,8 +62,20 @@ async function loadHearts() {
 document.addEventListener("error", e => {
   const i = e.target;
   if (i.tagName !== "IMG" || !i.dataset.name) return;
-  if (i.dataset.alt.startsWith("http") && i.src !== i.dataset.alt) { i.src = i.dataset.alt; i.dataset.alt = ""; }
+  if (i.srcset) i.removeAttribute("srcset");       // büyük hâli yoksa normali dene
+  else if (i.dataset.alt.startsWith("http") && i.src !== i.dataset.alt) { i.src = i.dataset.alt; i.dataset.alt = ""; }
   else i.replaceWith(Object.assign(document.createElement("div"), { className: "noimg", textContent: i.dataset.name }));
+}, true);
+
+// Çerçeveye uymayan kapak kırpılmaz: kendi bulanık kopyasının üstünde bütün hâliyle durur.
+document.addEventListener("load", e => {
+  const i = e.target;
+  if (i.tagName !== "IMG" || !i.dataset.name) return;
+  const box = i.parentElement, large = box.classList.contains("lead") ? 1200 : box.classList.contains("dart") ? 800 : 0;
+  if (!large && !box.classList.contains("art")) return;
+  const r = i.naturalWidth / i.naturalHeight;
+  box.classList.toggle("fit", large ? !i.srcset && i.naturalWidth < large : r > 1.95 || r < 1.6);
+  box.style.setProperty("--art", `url(${JSON.stringify(i.currentSrc)})`);
 }, true);
 
 const claimable = g => g.free && !g.soon && !(g.id in claims);
@@ -68,9 +91,9 @@ function card(g) {
     : `<strong>${money(g.price)}</strong>${g.pct > 0 ? `<s>${money(g.base)}</s>` : ""}`;
   const goal = state.view === "istek" && favOf(g)?.target;
   return `<article class="card"><div class="art">${picture(g, g.img)}${g.owned ? '<span class="mine">Kütüphanende</span>' : g.wish && state.view !== "istek" ? '<span class="mine">İstek listende</span>' : ""}</div>${heart(g)}
-    <h3><button data-open="${g.id}">${esc(g.title)}</button></h3>
+    <div class="info"><h3><button data-open="${g.id}" title="${esc(g.title)}">${esc(g.title)}</button></h3>
     <p class="meta">${[goal && `<b class="goal">Hedef ${money(goal)}</b>`, ratingHtml(g), esc(where)].filter(Boolean).join(" · ")}</p>
-    <div class="price">${tag(g)}${price}${claimable(g) ? `<button class="got" data-claim="${g.id}" aria-label="${esc(g.title)}: aldım, listeden kaldır">Aldım</button>` : ""}</div></article>`;
+    <div class="price">${tag(g)}${price}${claimable(g) ? `<button class="got" data-claim="${g.id}" aria-label="${esc(g.title)}: aldım, listeden kaldır">Aldım</button>` : ""}</div></div></article>`;
 }
 
 // ---------------------------------------------------------------- liste
@@ -199,6 +222,26 @@ function drawControls() {
     b.setAttribute("aria-pressed", b.dataset.v === state[box.dataset.filter])));
   $$('[data-filter=max] button').forEach(b => { if (b.dataset.v) b.textContent = money(+b.dataset.v).replace(".00", ""); });
   $("#clear").hidden = !filtered();
+  const n = state.stores.size, text = {
+    stores: n === 1 ? [...state.stores][0] : n ? `${n} mağaza` : "", pct: state.pct && `%${state.pct}+`,
+    max: state.max && `En çok ${money(+state.max).replace(".00", "")}`, rating: state.rating && `%${state.rating}+ puan`, genre: state.genre, tr: state.tr && "Türkçe",
+    show: [state.dlc && "Ek paketler", state.hideowned && "Olmayanlar"].filter(Boolean).join(", ") };
+  $$("[data-drop]").forEach(b => {
+    const s = $("span", b);
+    s.dataset.name ||= s.textContent;
+    s.textContent = text[b.dataset.drop] || s.dataset.name;
+    b.classList.toggle("on", !!text[b.dataset.drop]);
+    b.title = text[b.dataset.drop] ? `${s.dataset.name}: ${s.textContent}` : s.dataset.name;
+  });
+}
+function drop(name) {        // filtre listesini açar, öbürlerini kapatır
+  $$("[data-drop]").forEach(b => {
+    const p = b.nextElementSibling, on = b.dataset.drop === name && p.hidden;
+    p.hidden = !on; b.setAttribute("aria-expanded", on);
+    if (!on) return;
+    p.classList.remove("end");
+    p.classList.toggle("end", p.getBoundingClientRect().right > $(".bar2").getBoundingClientRect().right + 1);
+  });
 }
 const update = () => {
   if ($(".layout").getBoundingClientRect().top < 0) $(".layout").scrollIntoView();     // aşağıdayken yeni liste baştan görünsün
@@ -219,25 +262,25 @@ function drawStage() {
   const box = $("#stage"), g = stage.find(x => x.on);
   box.hidden = !g || state.view !== "hepsi" || !!state.q;
   if (!g) return;
-  const o = g.offers[0], worth = g.base || g.worth, scroll = $(".rail", box)?.scrollTop || 0;
+  const o = g.offers[0], worth = g.base || g.worth;
   box.innerHTML = `<div class="lead">${picture(g, g.hero || g.img)}<div>
-      <span class="tag free big">Bedava</span><span class="shop">${esc(o.store)}</span>
+      <div class="lineup"><span class="tag free big">Bedava</span><b>${esc(o.store)}</b>
+        ${o.end ? `<span>${o.endExact ? "Bitmesine" : "Kampanya"} <b data-end="${g.id}">${left(o)}</b></span>` : ""}
+        ${worth ? `<span>Normal fiyatı <b>${money(worth)}</b></span>` : ""}</div>
       <h1>${esc(g.title)}</h1>
       ${g.desc && g.desc !== g.title ? `<p>${esc(g.desc)}</p>` : ""}
       <div class="act"><a class="cta free" data-ask="${g.id}" href="${link(o.url)}" target="_blank" rel="noopener noreferrer">Hesabına ekle</a>
         <button class="ghost" data-claim="${g.id}">Aldım</button>
-        <button class="ghost" data-open="${g.id}">Ayrıntılar</button>
-        ${o.end ? `<span class="clock">${o.endExact ? "Bitmesine" : "Kampanya"}<b data-end="${g.id}">${left(o)}</b></span>` : ""}
-        ${worth ? `<span class="clock">Normal fiyatı<b>${money(worth)}</b></span>` : ""}</div></div></div>
-    <div class="rail">${stage.map(x => `<button data-stage="${x.id}" aria-pressed="${!!x.on}">${picture(x, x.img)}
+        <button class="ghost" data-open="${g.id}">Ayrıntılar</button></div></div></div>
+    <div class="rail">${(stage.indexOf(g) < 4 ? stage : [g, ...stage.filter(x => x !== g)]).slice(0, 6).map(x => `<button data-stage="${x.id}" aria-pressed="${!!x.on}">${picture(x, x.img)}
       <span><b>${esc(x.title)}</b><small>${esc(x.offers[0].store)}</small></span></button>`).join("")}</div>`;
-  $(".rail", box).scrollTop = scroll;
 }
 setInterval(() => $$("[data-end]").forEach(b => { const o = known.get(b.dataset.end)?.offers[0]; if (o) b.textContent = left(o); }), 1000);
 setInterval(() => $$("[data-until]").forEach(b => b.textContent = left({ end: b.dataset.until, endExact: true })), 1000);
 setInterval(fill, 1000);      // kaydırma olayı kaçsa da liste dolmaya devam etsin
 
 // ---------------------------------------------------------------- oyun penceresi
+const X = '<button class="x" data-close aria-label="Kapat" title="Kapat"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg></button>';
 function detail(id) {
   const g = known.get(id), d = $("#detail");
   if (!g) return;
@@ -252,14 +295,14 @@ function detail(id) {
       <div class="price">${free ? (o.base ? `<s>${money(o.base)}</s>` : "") : `${o.pct > 0 ? `<s>${money(o.base)}</s>` : ""}<strong>${o.price ? money(o.price) : "Ücretsiz"}</strong>`}</div>
       <a class="cta ${free ? "free" : ""}" ${free && claimable(g) ? `data-ask="${g.id}"` : ""} href="${link(o.url)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(o.store)} sayfasını aç">Mağazaya git</a></li>`;
   };
-  d.innerHTML = `<div class="dart">${picture(g, g.hero || g.img)}${heart(g)}</div><div class="strip" id="strip"></div><div class="dbody">
+  d.innerHTML = `${X}<div class="dart">${picture(g, g.hero || g.img)}${heart(g)}</div><div class="strip" id="strip"></div><div class="dbody">
     <h2 id="dTitle">${esc(g.title)}</h2><div class="facts">${facts.map(f => `<span>${f}</span>`).join("")}</div>
     <p class="desc" id="desc" ${g.desc && g.desc !== g.title ? "" : "hidden"}>${esc(g.desc)}</p>
     <ul class="offers">${g.offers.map(row).join("")}</ul>
     ${g.free || !g.price ? "" : '<div class="track"><p id="low" aria-live="polite">Fiyat geçmişine bakılıyor…</p><div id="target"></div></div>'}
     ${g.offers.some(o => o.region === "US") ? '<p class="note">ABD fiyatı yazan mağazalarda Türkiye fiyatı farklı olabilir. Ödemeden önce mağaza sayfasında kontrol et.</p>' : ""}
     ${cur === "TRY" ? '<p class="note">TL tutarları güncel kurla hesaplanır, vergi ve kart masrafı dahil değildir.</p>' : ""}
-    <div class="row">${claimable(g) ? `<button class="ghost" data-claim="${g.id}">Aldım, listeden kaldır</button>` : ""}<button class="ghost" data-close>Kapat</button></div></div>`;
+    <div class="row">${claimable(g) ? `<button class="ghost" data-claim="${g.id}">Aldım, listeden kaldır</button>` : ""}</div></div>`;
   if (!d.open) d.showModal();
   d.scrollTop = 0;
   drawTarget();
@@ -281,7 +324,7 @@ async function showMedia(g) {
 function showShot(i) {
   const x = media[i], box = $("#detail .dart");
   $$("[data-shot]").forEach(b => b.setAttribute("aria-pressed", b.dataset.shot === String(i)));
-  box.classList.add("media");
+  box.classList.add("media"); box.classList.remove("fit");
   let el;
   if (x.hls) {
     el = Object.assign(document.createElement("video"), { controls: true, autoplay: true, volume: .5, poster: x.poster, src: x.hls });
@@ -382,8 +425,8 @@ async function claimsPage() {
   return `<div class="top"><div><h1>Aldıklarım</h1><p>Bedava alıp hesabına eklediğin oyunlar.</p></div>
       <div class="won"><div><b>${money(sum)}</b>cebinde kaldı</div><div><b>${nf.format(list.length)}</b>oyun</div></div></div>
     <div class="grid">${list.map(([id, c]) => `<article class="card"><div class="art">${picture(c, c.img)}</div>
-      <h3>${esc(c.title)}</h3><p class="meta">${esc(c.store)} · ${new Date(c.at * 1000).toLocaleDateString("tr-TR", { day: "numeric", month: "long", year: "numeric" })}</p>
-      <div class="price">${c.worth ? `<strong>${money(c.worth)}</strong>` : ""}<button class="got" data-unclaim="${id}" aria-label="${esc(c.title)}: almadım, listelere geri koy">Almadım</button></div></article>`).join("")}</div>`;
+      <div class="info"><h3 title="${esc(c.title)}">${esc(c.title)}</h3><p class="meta">${esc(c.store)} · ${new Date(c.at * 1000).toLocaleDateString("tr-TR", { day: "numeric", month: "long", year: "numeric" })}</p>
+      <div class="price">${c.worth ? `<strong>${money(c.worth)}</strong>` : ""}<button class="got" data-unclaim="${id}" aria-label="${esc(c.title)}: almadım, listelere geri koy">Almadım</button></div></div></article>`).join("")}</div>`;
 }
 const sendClaims = (what, id) => api("/api/claims/" + what, { method: "POST", body: JSON.stringify([{ id, title: known.get(id)?.title || "", appid: null }]) }).then(c => claims = c);
 function claim(id) {
@@ -425,7 +468,7 @@ async function settingsDialog() {
   const d = $("#set");
   try { await loadSettings(); } catch { return snack("Ayarlar açılamadı. Yeniden dene."); }
   const check = (key, title, text) => `<label class="opt"><span><b>${title}</b>${text ? `<small>${text}</small>` : ""}</span><input type="checkbox" role="switch" data-set="${key}" ${settings[key] ? "checked" : ""}></label>`;
-  d.innerHTML = `<div class="dbody"><h2 id="sTitle">Ayarlar</h2>
+  d.innerHTML = `${X}<div class="dbody"><h2 id="sTitle">Ayarlar</h2>
     <h3>Bildirimler</h3>
     ${check("free", "Yeni bedava oyun çıkınca", "Steam, Epic, GOG gibi büyük mağazalar. Küçük mağazalar yalnızca listede görünür.")}
     ${check("wish", "İstek listemdeki oyun ucuzlayınca", "Hedef fiyat koyduysan o fiyata inince.")}
@@ -437,7 +480,7 @@ async function settingsDialog() {
       <div class="row"><button class="ghost" data-save>Dosyaya kaydet</button><button class="ghost" data-restore>Dosyadan yükle</button></div></div>
     <input type="file" id="restoreFile" accept=".json,application/json" hidden>
     <p class="note" id="setNote" role="status"></p>
-    <div class="row"><button class="ghost" data-test>Deneme bildirimi gönder</button><button class="ghost" data-close>Kapat</button></div></div>`;
+    <div class="row"><button class="ghost" data-test>Deneme bildirimi gönder</button></div></div>`;
   if (!d.open) d.showModal();
 }
 async function saveLists() {
@@ -526,7 +569,7 @@ function drawAccount() {
 function accountDialog(note = "") {
   const a = status?.account, d = $("#acc");
   const warn = note || a?.problem;
-  d.innerHTML = '<div class="dbody">' + (a?.name ? `
+  d.innerHTML = X + '<div class="dbody">' + (a?.name ? `
     <div class="who">${a.avatar ? `<img src="${link(a.avatar)}" alt="">` : ""}<div><h2 id="aTitle">${esc(a.name)}</h2><span class="note">Steam hesabın bağlı</span></div></div>
     <div class="stats"><div><b>${nf.format(a.wishlist)}</b>istek listende</div><div><b>${nf.format(a.deals)}</b>şu an indirimde</div><div><b>${a.hasKey ? nf.format(a.owned) : "–"}</b>sahip olduğun</div></div>
     ${warn ? `<p class="mid" role="alert">${esc(warn)}</p>` : ""}
@@ -534,13 +577,13 @@ function accountDialog(note = "") {
       <p class="note">Steam kütüphaneyi yalnızca kişisel bir API anahtarıyla gösterir. Anahtarını <a href="https://steamcommunity.com/dev/apikey" target="_blank" rel="noopener noreferrer">Steam’in anahtar sayfasından</a> ücretsiz al. Bu bilgisayarda şifreli saklanır ve yalnızca Steam’e gönderilir.</p>
       <form id="keyForm"><label for="key">Steam API anahtarı</label><div class="field"><input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="${a.hasKey ? "Kayıtlı. Değiştirmek için yenisini yaz" : "32 karakter"}"><button class="cta">Kaydet</button></div></form>
       ${a.hasKey ? '<button class="link" data-acc="nokey">Kayıtlı anahtarı sil</button>' : ""}</details>
-    <div class="row"><button class="ghost" data-acc="sync">Yeniden eşitle</button><button class="ghost" data-acc="logout">Hesabın bağlantısını kes</button><button class="ghost" data-close>Kapat</button></div>`
+    <div class="row"><button class="ghost" data-acc="sync">Yeniden eşitle</button><button class="ghost" data-acc="logout">Hesabın bağlantısını kes</button></div>`
   : `<h2 id="aTitle">Steam hesabını bağla</h2>
     <p>İstek listendeki oyunların Steam, Epic, GOG ve diğer mağazalardaki indirimlerini tek yerde gör.</p>
     <p class="note">Girişi Steam’in kendi sayfasında yaparsın. Şifren Ganimet’e gelmez, yalnızca Steam kimlik numaran gelir.</p>
     ${warn ? `<p class="mid" role="alert">${esc(warn)}</p>` : ""}
     <p class="note">Epic ve GOG hesapları şimdilik bağlanamıyor. O mağazalardaki oyunları kalple istek listene ekle, indirime girince haber verelim.</p>
-    <div class="row"><a class="cta" href="/auth/steam">Steam ile giriş yap</a><button class="ghost" data-close>Vazgeç</button></div>`) + "</div>";
+    <div class="row"><a class="cta" href="/auth/steam">Steam ile giriş yap</a></div>`) + "</div>";
   if (!d.open) d.showModal();
 }
 async function accountAction(path, body) {
@@ -562,6 +605,7 @@ document.addEventListener("submit", e => {
 document.addEventListener("click", e => {
   const t = e.target.closest("button");
   if (e.target.tagName === "DIALOG") return e.target.close();
+  if (!e.target.closest(".drop")) drop();
   if (!t) return;
   const d = t.dataset;
   if (d.fav) {
@@ -592,7 +636,7 @@ document.addEventListener("click", e => {
   else if (d.view) { state.view = d.view; scrollTo(0, 0); drawStage(); update(); }
   else if (d.cur) { cur = localStorage.cur = d.cur; drawStage(); update(); }
   else if (d.store) { state.stores.has(d.store) ? state.stores.delete(d.store) : state.stores.add(d.store); update(); }
-  else if (t.closest("[data-filter]")) { state[t.closest("[data-filter]").dataset.filter] = d.v; update(); }
+  else if (t.closest("[data-filter]")) { drop(); state[t.closest("[data-filter]").dataset.filter] = d.v; update(); }
   else if (t.id === "theme") { localStorage.theme = document.documentElement.dataset.theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark"; paintWindow(); }
   else if (t.id === "refresh") api("/api/refresh", { method: "POST" }).then(() => setTimeout(poll, 400)).catch(() => {});
   else if (t.id === "update") {
@@ -601,18 +645,20 @@ document.addEventListener("click", e => {
     api("/api/update", { method: "POST" }).catch(() => { t.disabled = false; });
   }
   else if (t.id === "check") api("/api/update/check", { method: "POST" }).then(poll).catch(() => {});
-  else if (t.id === "openFilters") $("#filters").classList.toggle("open");
+  else if (d.drop) drop(d.drop);
   else if (t.id === "clear") { state.stores.clear(); Object.assign(state, { pct: "", max: "", rating: "", genre: "", tr: "", q: "" }); $("#q").value = ""; drawStage(); update(); }
 });
 $("#detail").addEventListener("close", () => {
   $("#detail video")?.pause(); $("#detail video")?.remove();      // pencere kapanınca ses sürmesin
   const b = $(`.card [data-open="${open}"]`); b?.focus({ preventScroll: true }); });
-$("#dlc").addEventListener("change", e => { state.dlc = e.target.checked; load(); });
-$("#hideowned").addEventListener("change", e => { state.hideowned = e.target.checked; load(); });
+$("#dlc").addEventListener("change", e => { state.dlc = e.target.checked; drawControls(); load(); });
+$("#hideowned").addEventListener("change", e => { state.hideowned = e.target.checked; drawControls(); load(); });
 $("#sort").addEventListener("change", e => { state.sort = e.target.value; load(); });
 let typing;
 $("#q").addEventListener("input", e => { clearTimeout(typing); typing = setTimeout(() => { state.q = e.target.value.trim(); if (state.q && PAGES[state.view]) state.view = "hepsi"; drawStage(); update(); }, 350); });
 document.addEventListener("keydown", e => {
+  const box = e.key === "Escape" && $('[data-drop][aria-expanded="true"]');
+  if (box) { drop(); box.focus(); }
   if ((e.ctrlKey && e.key.toLowerCase() === "f" || e.key === "k" && e.ctrlKey) && !$("dialog[open]")) { e.preventDefault(); $("#q").select(); }
   if (e.key === "/" && !/INPUT|SELECT/.test(document.activeElement.tagName) && !$("dialog[open]")) { e.preventDefault(); $("#q").focus(); }
 });
