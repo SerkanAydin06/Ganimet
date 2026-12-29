@@ -14,6 +14,7 @@ Steam, Epic Games, GOG ve diğer mağazalardaki bedava ve indirimli oyunları te
 - Tek istek listesi: kalple eklediğin oyunlar ve Steam istek listen, bütün mağazalarda birlikte takip edilir
 - Fragman ve ekran görüntüleri, oyunun ayrıntılarında
 - Oyunun kayıtlı en düşük fiyatı (ABD mağazaları) ve hedef fiyata inince bildirim
+- Epic kütüphanendeki oyunları işaretleme: Epic Games Launcher’da giriş yapman yeterli, şifre istenmez
 - Bu bilgisayarda kurulu Epic ve Steam oyunlarını işaretleme (dosyalar yalnızca okunur, bir yere gönderilmez)
 - Yeni bedava oyunlar ve istek listesi indirimleri için Windows bildirimi
 - USD ve yaklaşık TL fiyat, açık ve koyu tema

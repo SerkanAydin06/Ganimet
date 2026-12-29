@@ -253,7 +253,7 @@ async function loadStage() {
   const r = await api("/api/games?view=bedava&limit=60");
   const rank = g => g.offers.some(o => o.endExact) ? 0 : g.offers.some(o => ["Steam", "Epic Games", "GOG"].includes(o.store) && !o.price) ? 1 : 2;
   const chosen = stage.find(g => g.on)?.id;
-  stage = r.games.sort((a, b) => rank(a) - rank(b)).slice(0, 8);
+  stage = r.games.filter(g => !g.got).sort((a, b) => rank(a) - rank(b)).slice(0, 8);
   stage.forEach(g => known.set(g.id, g));
   if (stage.length) (stage.find(g => g.id === chosen) || stage[0]).on = true;
   drawStage();
@@ -535,7 +535,7 @@ async function poll() {
     for (const k in n) $(`[data-view=${k}] b`).textContent = n[k] === "" ? "" : nf.format(n[k]);
     if (genres !== (genres = status.genres.join())) $("#genres").innerHTML = '<button data-v="">Hepsi</button>' + status.genres.map(x => `<button data-v="${esc(x)}">${esc(x)}</button>`).join("");
     drawControls();
-    const stamp = status.updated + "|" + status.rev + "|" + (status.account?.synced || "");
+    const stamp = status.updated + "|" + status.rev + "|" + (status.account?.synced || "") + "|" + (status.epic?.on ? status.epic.count : "");
     if (stamp !== lastUpdate) {
       const first = lastUpdate === null;
       lastUpdate = stamp;
@@ -566,6 +566,12 @@ function drawAccount() {
   b.setAttribute("aria-label", a?.name ? `Steam hesabı: ${a.name}` : "Steam hesabını bağla");
   $("#ownedBox").hidden = !status.anyOwned;
 }
+function epicBox() {
+  const e = status?.epic;
+  return `<h3>Epic Games</h3>` + (e ? `<label class="opt"><span><b>Epic kütüphanemi işaretle</b><small>${nf.format(e.count)} oyun ve ek paket bulundu${e.on && e.listed ? `, ${nf.format(e.listed)} tanesi şu an Ganimet’te görünüyor` : ""}.</small></span><input type="checkbox" role="switch" id="epicOn" ${e.on ? "checked" : ""}></label>
+    <p class="note">Liste, bu bilgisayardaki Epic Games Launcher’dan okunur. Şifren istenmez, hiçbir yere bir şey gönderilmez.</p>`
+  : `<p class="note">Epic Games Launcher’ı bu bilgisayara kur, giriş yap ve Kütüphane sayfasını aç. Ganimet oyunlarını kendiliğinden bulur, şifreni istemez.</p>`);
+}
 function accountDialog(note = "") {
   const a = status?.account, d = $("#acc");
   const warn = note || a?.problem;
@@ -577,13 +583,12 @@ function accountDialog(note = "") {
       <p class="note">Steam kütüphaneyi yalnızca kişisel bir API anahtarıyla gösterir. Anahtarını <a href="https://steamcommunity.com/dev/apikey" target="_blank" rel="noopener noreferrer">Steam’in anahtar sayfasından</a> ücretsiz al. Bu bilgisayarda şifreli saklanır ve yalnızca Steam’e gönderilir.</p>
       <form id="keyForm"><label for="key">Steam API anahtarı</label><div class="field"><input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="${a.hasKey ? "Kayıtlı. Değiştirmek için yenisini yaz" : "32 karakter"}"><button class="cta">Kaydet</button></div></form>
       ${a.hasKey ? '<button class="link" data-acc="nokey">Kayıtlı anahtarı sil</button>' : ""}</details>
-    <div class="row"><button class="ghost" data-acc="sync">Yeniden eşitle</button><button class="ghost" data-acc="logout">Hesabın bağlantısını kes</button></div>`
+    <div class="row"><button class="ghost" data-acc="sync">Yeniden eşitle</button><button class="ghost" data-acc="logout">Steam bağlantısını kes</button></div>`
   : `<h2 id="aTitle">Steam hesabını bağla</h2>
     <p>İstek listendeki oyunların Steam, Epic, GOG ve diğer mağazalardaki indirimlerini tek yerde gör.</p>
     <p class="note">Girişi Steam’in kendi sayfasında yaparsın. Şifren Ganimet’e gelmez, yalnızca Steam kimlik numaran gelir.</p>
     ${warn ? `<p class="mid" role="alert">${esc(warn)}</p>` : ""}
-    <p class="note">Epic ve GOG hesapları şimdilik bağlanamıyor. O mağazalardaki oyunları kalple istek listene ekle, indirime girince haber verelim.</p>
-    <div class="row"><a class="cta" href="/auth/steam">Steam ile giriş yap</a></div>`) + "</div>";
+    <div class="row"><a class="cta" href="/auth/steam">Steam ile giriş yap</a></div>`) + epicBox() + "</div>";
   if (!d.open) d.showModal();
 }
 async function accountAction(path, body) {
@@ -594,6 +599,14 @@ async function accountAction(path, body) {
   if (path === "logout") { state.hideowned = $("#hideowned").checked = false; }
   setTimeout(poll, 300);
 }
+$("#acc").addEventListener("change", async e => {
+  if (e.target.id !== "epicOn") return;
+  const on = e.target.checked;
+  try { await api("/api/settings", { method: "POST", body: JSON.stringify({ epic: on }) }); }
+  catch { e.target.checked = !on; return snack("Ayar kaydedilemedi. Yeniden dene."); }
+  await poll();
+  if ($("#acc").open) { accountDialog(); $("#epicOn")?.focus(); }
+});
 document.addEventListener("submit", e => {
   if (e.target.id !== "keyForm") return;
   e.preventDefault();

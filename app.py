@@ -22,7 +22,7 @@ import account
 import library
 import sources
 
-VERSION = "1.9.0"
+VERSION = "1.10.0"
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
 # Paketlenmiş uygulama verisini kullanıcı klasöründe tutar; güncelleme silmesin.
@@ -55,7 +55,7 @@ SOURCES[HEARTS] = (lambda: account.wishlist_offers(STORE.heart_appids()), 3600)
 BLOCK_PAUSE = 20 * 60   # 429 sonrası en az bekleme
 ASSET_KEEP = 30 * 86400  # görsel ve dil bilgisini tazeleme aralığı
 LOW_KEEP = 24 * 3600     # en düşük fiyat bilgisini saklama süresi
-SETTINGS = {"free": True, "wish": True, "remind": 3}     # bildirimler; remind: bitmeden kaç saat önce, 0 kapalı
+SETTINGS = {"free": True, "wish": True, "remind": 3, "epic": True}     # bildirimler; remind: bitmeden kaç saat önce, 0 kapalı; epic: Epic kütüphanesi işaretlensin mi
 REMIND_HOURS = (0, 1, 3, 12, 24)
 STALE = 3 * 86400       # bu kadar süredir yenilenemeyen kaynağın fiyatları gösterilmez
 SEEN_KEEP = 21 * 86400  # kampanya biteli bu kadar olduysa yeniden gelince yine bildirilir
@@ -139,7 +139,7 @@ def clean_backup(data):
 
 
 def valid_setting(k, v):
-    return k in ("free", "wish") and type(v) is bool or k == "remind" and type(v) is int and v in REMIND_HOURS
+    return k in ("free", "wish", "epic") and type(v) is bool or k == "remind" and type(v) is int and v in REMIND_HOURS
 
 
 def pending(o, now):
@@ -245,8 +245,12 @@ class Me:
     def owned(self, g):
         return g["appid"] in self.own or self.claimed(g) or bool(self.titles) and norm(g["title"]) in self.titles
 
+    def got(self, g):
+        """Bedava dağıtımı kaçırmış sayılmaz: Aldım denmiş, Steam'de var ya da dağıtım yalnızca Epic'te ve orada zaten var."""
+        return self.claimed(g) or g["appid"] in self.own or self.owned(g) and all(o["store"] == "Epic Games" for o in g["offers"] if o["price"] == 0)
+
     def mark(self, g):
-        return {**g, "wish": g["appid"] in self.wish, "owned": self.owned(g)}
+        return {**g, "wish": g["appid"] in self.wish, "owned": self.owned(g), "got": self.got(g)}
 
 
 class Store:
@@ -260,7 +264,7 @@ class Store:
         self.queue_at = {}
         self.account = load("account.json", {})
         self.favs = load("favs.json", {})       # oyun kimliği -> {title, appid}
-        self.installed = ((), ())
+        self.installed, self.epic = ((), ()), None      # epic: Epic hesabındaki oyun adları, bulunamazsa None
         self.claims = load("claims.json", {})   # "Aldım" denenler: oyun kimliği -> {title, appid, store, worth, img, url, at}
         self.settings = {**SETTINGS, **load("settings.json", {})}
         self.lows, self.lows_pause = load("lows.json", {}), 0
@@ -353,7 +357,12 @@ class Store:
         self.persist()
 
     def me(self):
-        return Me(self.account, self.favs, self.installed, self.claims)
+        apps, titles = self.installed
+        return Me(self.account, self.favs, (apps, [*titles, *(self.epic or ())] if self.settings["epic"] else titles), self.claims)
+
+    def scan_library(self):
+        self.installed = library.steam_appids(), library.epic_titles()
+        self.epic = library.epic_library() or self.epic      # launcher dosyayı yazarken okunamazsa eldeki kalsın
 
     def set_claims(self, items, on):
         """Bedava alınan oyunları kaydeder ya da geri alır; değerleri listedeki kayıttan okunur."""
@@ -531,7 +540,7 @@ class Store:
                        for o in g["offers"] if o["price"] == 0 and o["store"] not in QUIET_STORES}
             me = self.me()
             deals = {me.key(g): g for g in self.games if me.due(g)}
-            current = {k: g for k, g in current.items() if not me.wants(g) and not me.claimed(g)}     # bunların kendi bildirimi var
+            current = {k: g for k, g in current.items() if not me.wants(g) and not me.got(g)}     # bunların kendi bildirimi var
             now, seen = time.time(), seen or {}
             new_deals = [g for k, g in deals.items() if k not in seen]
             fresh = {k: g for k, g in current.items() if k not in seen}
@@ -571,7 +580,7 @@ class Store:
                 return
             me, now, today, due = self.me(), time.time(), datetime.now(), {}
             for g in self.current():
-                if not g["free"] or g["soon"] or g["kind"] != "game" or me.claimed(g):
+                if not g["free"] or g["soon"] or g["kind"] != "game" or me.got(g):
                     continue
                 for o in g["offers"]:
                     if o["price"] or o["pct"] != 100 or not o["end"] or o["store"] in QUIET_STORES or pending(o, now):
@@ -594,7 +603,7 @@ class Store:
     def loop(self):
         while True:
             try:
-                self.installed = library.steam_appids(), library.epic_titles()
+                self.scan_library()
                 self.refresh()
             except Exception as e:
                 print("Yenileme hatası:", e, file=sys.stderr)
@@ -871,6 +880,7 @@ class Handler(BaseHTTPRequestHandler):
         acc, me = STORE.account, STORE.me()
         live = [g for g in STORE.current() if not g["soon"] and g["pct"] > 0 and g["kind"] == "game" and not (g["free"] and me.claimed(g))]
         wish = set(acc.get("wishlist", []))
+        epic = {norm(t) for t in STORE.epic or ()}
         genres = {}
         for g in live:
             for n in g["genres"]:
@@ -880,6 +890,7 @@ class Handler(BaseHTTPRequestHandler):
                 "name": acc["name"], "avatar": acc["avatar"], "synced": acc.get("synced"), "problem": acc.get("problem"),
                 "wishlist": len(wish), "owned": len(acc.get("owned", [])), "hasKey": bool(acc.get("key")),
                 "deals": sum(g["appid"] in wish and g["pct"] > 0 for g in STORE.games)},
+            "epic": None if STORE.epic is None else {"on": STORE.settings["epic"], "count": len(STORE.epic), "listed": sum(norm(g["title"]) in epic for g in STORE.games)},
             "version": VERSION, "update": UPDATE["ready"], "updateState": UPDATE["state"], "updateChecked": UPDATE["checked"],
             "busy": sorted(STORE.busy), "errors": dict(STORE.errors), "rate": STORE.rate,
             "rev": STORE.rev, "updated": max(STORE.updated.values(), default=None),
