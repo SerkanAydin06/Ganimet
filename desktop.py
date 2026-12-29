@@ -11,6 +11,7 @@ import winreg
 
 import app
 import kaldir
+import opener
 import update
 
 ADDRESS = f"http://127.0.0.1:{app.PORT}"
@@ -91,7 +92,7 @@ class Desktop:
         self.window.events.closing += self.on_closing
         self.window.events.shown += lambda: self.paint(self.prefs.get("theme", "dark"))
         app.HOOKS["show"], app.HOOKS["quit"] = self.show, self.quit
-        app.HOOKS["update"] = self.update
+        app.HOOKS["update"], app.HOOKS["open"] = self.update, opener.open_link
         self.check = threading.Event()
         if FROZEN:
             app.HOOKS["check"] = self.request_check

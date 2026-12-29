@@ -493,6 +493,18 @@ function snack(text, label, act, seconds = 8) {
   s.hidden = false; snackDo = act;
   clearTimeout(snackTimer); snackTimer = setTimeout(() => s.hidden = true, seconds * 1000);
 }
+// Masaüstünde mağaza sayfaları mağazanın kendi uygulamasında açılır; kararı ve adresi sunucu verir.
+const inWindow = document.documentElement.classList.contains("app");
+document.addEventListener("click", async e => {
+  const a = inWindow && e.target.closest('a[target="_blank"]');
+  if (!a || !a.href.startsWith("https://")) return;
+  e.preventDefault();
+  const ask = "ask" in a.dataset;
+  try {
+    const { app } = await api("/api/open", { method: "POST", body: a.href });
+    if (app && !ask) snack(`${app} uygulamasında açılıyor.`, "", null, 4);
+  } catch { snack("Sayfa açılamadı. Yeniden dene."); }
+});
 // Mağazaya gidip dönünce tek dokunuşla işaretlensin.
 document.addEventListener("click", e => {
   const id = e.target.closest("a[data-ask]")?.dataset.ask, g = known.get(id);
@@ -513,7 +525,8 @@ async function settingsDialog() {
     ${check("wish", "İstek listemdeki oyun ucuzlayınca", "Hedef fiyat koyduysan o fiyata inince.")}
     <label class="opt"><span><b>Bedava oyun bitmeden hatırlat</b><small>Yalnızca almadıkların için. Bitiş saati belli değilse son gün haber verir.</small></span>
       <select data-set="remind">${Object.entries(REMIND).map(([v, t]) => `<option value="${v}" ${+v === settings.remind ? "selected" : ""}>${t}</option>`).join("")}</select></label>
-    ${settings.autostart === null ? "" : `<h3>Uygulama</h3>${check("autostart", "Windows ile birlikte başlat", "Saatin yanında açılır. Bildirimler için açık kalması gerekir.")}`}
+    ${inWindow ? `<h3>Uygulama</h3>${check("inapp", "Mağazaları kendi uygulamasında aç", "Steam ve Epic sayfaları tarayıcı yerine Steam’de ve Epic Games Launcher’da açılır. Uygulama kurulu değilse tarayıcı açılır.")}` : ""}
+    ${settings.autostart === null ? "" : `${check("autostart", "Windows ile birlikte başlat", "Saatin yanında açılır. Bildirimler için açık kalması gerekir.")}`}
     <h3>Listelerin</h3>
     <div class="opt files"><span><b>Başka bilgisayara taşı</b><small>İstek listen, hedef fiyatların, aldıkların ve bildirim ayarların. Steam hesabın dosyaya yazılmaz.</small></span>
       <div class="row"><button class="ghost" data-save>Dosyaya kaydet</button><button class="ghost" data-restore>Dosyadan yükle</button></div></div>

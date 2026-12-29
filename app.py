@@ -22,7 +22,7 @@ import account
 import library
 import sources
 
-VERSION = "1.11.0"
+VERSION = "1.12.0"
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
 # Paketlenmiş uygulama verisini kullanıcı klasöründe tutar; güncelleme silmesin.
@@ -55,7 +55,7 @@ SOURCES[HEARTS] = (lambda: account.wishlist_offers(STORE.heart_appids()), 3600)
 BLOCK_PAUSE = 20 * 60   # 429 sonrası en az bekleme
 ASSET_KEEP = 30 * 86400  # görsel ve dil bilgisini tazeleme aralığı
 LOW_KEEP = 24 * 3600     # en düşük fiyat bilgisini saklama süresi
-SETTINGS = {"free": True, "wish": True, "remind": 3, "epic": True}     # bildirimler; remind: bitmeden kaç saat önce, 0 kapalı; epic: Epic kütüphanesi işaretlensin mi
+SETTINGS = {"free": True, "wish": True, "remind": 3, "epic": True, "inapp": True}     # bildirimler; remind: bitmeden kaç saat önce, 0 kapalı; epic: Epic kütüphanesi işaretlensin mi; inapp: mağazalar kendi uygulamasında açılsın mı
 REMIND_HOURS = (0, 1, 3, 12, 24)
 STALE = 3 * 86400       # bu kadar süredir yenilenemeyen kaynağın fiyatları gösterilmez
 SEEN_KEEP = 21 * 86400  # kampanya biteli bu kadar olduysa yeniden gelince yine bildirilir
@@ -139,7 +139,7 @@ def clean_backup(data):
 
 
 def valid_setting(k, v):
-    return k in ("free", "wish", "epic") and type(v) is bool or k == "remind" and type(v) is int and v in REMIND_HOURS
+    return k in ("free", "wish", "epic", "inapp") and type(v) is bool or k == "remind" and type(v) is int and v in REMIND_HOURS
 
 
 def pending(o, now):
@@ -888,6 +888,12 @@ class Handler(BaseHTTPRequestHandler):
                 save("account.json", STORE.account)
             STORE.resync()
             return self.send(202, {"ok": True})
+        if self.path == "/api/open" and "open" in HOOKS:
+            size = self.headers.get("Content-Length", "0")
+            url = self.rfile.read(min(int(size) if size.isdigit() else 0, 2000)).decode("utf-8", "replace")
+            if not re.fullmatch(r"https://[^\s\"<>\\^`{|}]+", url):
+                return self.send(400, {"error": "geçersiz adres"})
+            return self.send(200, {"app": HOOKS["open"](url, STORE.settings["inapp"])})
         if self.path == "/api/show" and "show" in HOOKS:
             HOOKS["show"]()
             return self.send(200, {"ok": True})
