@@ -22,7 +22,7 @@ import account
 import library
 import sources
 
-VERSION = "1.10.0"
+VERSION = "1.11.0"
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
 # Paketlenmiş uygulama verisini kullanıcı klasöründe tutar; güncelleme silmesin.
@@ -263,8 +263,10 @@ class Store:
         self.errors, self.busy, self.tried = {}, set(), {}
         self.queue_at = {}
         self.account = load("account.json", {})
+        if self.account.get("key") and "games" not in self.account:     # 1.11 öncesi: oyun adları hiç alınmamış
+            self.updated.pop(WISHLIST, None)
         self.favs = load("favs.json", {})       # oyun kimliği -> {title, appid}
-        self.installed, self.epic = ((), ()), None      # epic: Epic hesabındaki oyun adları, bulunamazsa None
+        self.installed, self.epic = ((), ()), None      # epic: Epic hesabındaki oyunlar, bulunamazsa None
         self.claims = load("claims.json", {})   # "Aldım" denenler: oyun kimliği -> {title, appid, store, worth, img, url, at}
         self.settings = {**SETTINGS, **load("settings.json", {})}
         self.lows, self.lows_pause = load("lows.json", {}), 0
@@ -325,17 +327,18 @@ class Store:
             return []
         wish = account.wishlist(acc["steamid"])
         rows = account.wishlist_offers(wish)
-        own, problem = acc.get("owned", []), None
+        own, games, problem = acc.get("owned", []), acc.get("games", []), None
         name, avatar = account.profile(acc["steamid"]) or (acc["name"], acc["avatar"])     # girişte okunamadıysa burada düzelir
         if acc.get("key"):
             try:
-                own = account.owned(acc["steamid"], account.unseal(acc["key"]))
+                games = account.owned(acc["steamid"], account.unseal(acc["key"]))
+                own = [g["appid"] for g in games]
             except Exception as e:      # anahtar adreste gittiği için hata metni gösterilmez
                 problem = "Steam anahtarı kabul etmedi." if getattr(e, "code", 0) in (401, 403) else "Kütüphane şu an okunamadı."
         with self.lock:
             if self.account is not acc:     # eşitleme sürerken çıkış yapıldı
                 return []
-            acc.update(name=name, avatar=avatar, wishlist=wish, owned=own, problem=problem, synced=time.time())
+            acc.update(name=name, avatar=avatar, wishlist=wish, owned=own, games=games, problem=problem, synced=time.time())
             save("account.json", acc)
         return rows
 
@@ -358,11 +361,37 @@ class Store:
 
     def me(self):
         apps, titles = self.installed
-        return Me(self.account, self.favs, (apps, [*titles, *(self.epic or ())] if self.settings["epic"] else titles), self.claims)
+        return Me(self.account, self.favs, (apps, [*titles, *(r["title"] for r in self.epic or ())] if self.settings["epic"] else titles), self.claims)
 
     def scan_library(self):
         self.installed = library.steam_appids(), library.epic_titles()
         self.epic = library.epic_library() or self.epic      # launcher dosyayı yazarken okunamazsa eldeki kalsın
+
+    def shelf(self):
+        """Sahip olunan bütün oyunlar, indirimde olmasalar da: [{id, title, lib, mins, dlc, ...}]. İki mağazada da olan tek kayıttır."""
+        epic = [*(self.epic or ()), *({"title": t} for t in self.installed[1])] if self.settings["epic"] else ()
+        steam = [r for r in self.account.get("games", ()) if r["title"]]
+        with self.lock:
+            games, me = self.games, self.me()
+        by_id, by_app = {g["id"]: g for g in games}, {g["appid"]: g for g in games if g["appid"]}
+        out = {}
+        for store, r in [*(("Steam", r) for r in steam), *(("Epic Games", r) for r in epic)]:
+            key = norm(r["title"]) or r["title"]
+            row = out.get(key)
+            if not row:
+                gid, appid = hashlib.sha1(key.encode()).hexdigest()[:12], r.get("appid")
+                a = self.assets.get(str(appid)) or {}
+                header = f"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{appid}/header.jpg" if appid else ""
+                blank = {"id": gid, "title": r["title"], "kind": "game", "appid": appid, "img": a.get("img") or r.get("img") or header,
+                         "thumb": header or r.get("img") or "", "hero": a.get("hero") or r.get("img") or header, "img2": a.get("img2") or "",
+                         "hero2": a.get("hero2") or "", "rating": None, "reviews": 0, "year": None, "genres": [], "desc": "", "tr": a.get("tr"),
+                         "offers": [], "price": 0, "base": 0, "pct": 0, "free": False, "soon": False, "upcoming": False, "score": 0}
+                row = out[key] = {**me.mark(by_app.get(appid) or by_id.get(gid) or blank), "title": r["title"], "owned": True, "lib": [], "mins": 0, "dlc": bool(r.get("dlc"))}
+            if store not in row["lib"]:
+                row["lib"].append(store)
+                row["mins"] += r.get("mins", 0)
+            row["dlc"] = row["dlc"] and bool(r.get("dlc"))
+        return sorted(out.values(), key=lambda g: norm(g["title"]))
 
     def set_claims(self, items, on):
         """Bedava alınan oyunları kaydeder ya da geri alır; değerleri listedeki kayıttan okunur."""
@@ -521,7 +550,7 @@ class Store:
     def fetch_assets(self):
         old = time.time() - ASSET_KEEP
         have = lambda a: "img2" in a and a.get("at", 0) >= old      # img2: 1.9 öncesindeki kayıtlar küçük kapaklı
-        keys = {sources.asset_key(g["appid"], g["thumb"]) for g in self.games} - {""}
+        keys = ({sources.asset_key(g["appid"], g["thumb"]) for g in self.games} | {str(i) for i in self.account.get("owned", ())}) - {""}
         missing = {k for k in keys if not have(self.assets.get(k, {}))}
         if missing:
             found = sources.steam_assets(missing)
@@ -744,6 +773,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if url.path == "/api/games":
                 return self.send(200, query(STORE.current(), p, STORE.me()))
+            if url.path == "/api/library":
+                return self.send(200, STORE.shelf())
             if url.path == "/api/hearts":
                 return self.send(200, STORE.favs)
             if url.path == "/api/claims":
@@ -853,7 +884,7 @@ class Handler(BaseHTTPRequestHandler):
             with STORE.lock:
                 STORE.account.update(key=account.seal(key) if key else None, problem=None)
                 if not key:
-                    STORE.account["owned"] = []
+                    STORE.account["owned"] = STORE.account["games"] = []
                 save("account.json", STORE.account)
             STORE.resync()
             return self.send(202, {"ok": True})
@@ -880,7 +911,7 @@ class Handler(BaseHTTPRequestHandler):
         acc, me = STORE.account, STORE.me()
         live = [g for g in STORE.current() if not g["soon"] and g["pct"] > 0 and g["kind"] == "game" and not (g["free"] and me.claimed(g))]
         wish = set(acc.get("wishlist", []))
-        epic = {norm(t) for t in STORE.epic or ()}
+        epic = {norm(r["title"]) for r in STORE.epic or ()}
         genres = {}
         for g in live:
             for n in g["genres"]:
@@ -894,7 +925,7 @@ class Handler(BaseHTTPRequestHandler):
             "version": VERSION, "update": UPDATE["ready"], "updateState": UPDATE["state"], "updateChecked": UPDATE["checked"],
             "busy": sorted(STORE.busy), "errors": dict(STORE.errors), "rate": STORE.rate,
             "rev": STORE.rev, "updated": max(STORE.updated.values(), default=None),
-            "wish": query(STORE.games, {"view": "istek"}, me)["total"], "anyOwned": bool(me.own or me.titles or me.claims), "claims": len(me.claims),
+            "wish": query(STORE.games, {"view": "istek"}, me)["total"], "anyOwned": bool(me.own or me.titles or me.claims), "claims": len(me.claims), "library": sum(not g["dlc"] for g in STORE.shelf()),
             "total": len(live), "free": sum(g["free"] for g in live),
             "soon": sum(g["upcoming"] for g in STORE.games),
             "genres": sorted(genres, key=genres.get, reverse=True),

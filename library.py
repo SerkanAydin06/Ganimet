@@ -4,6 +4,7 @@ import os
 import re
 import winreg
 from pathlib import Path
+from urllib.parse import quote
 
 EPIC = Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "Epic/EpicGamesLauncher/Data/Manifests"
 EPIC_LIBRARY = Path(os.environ.get("LOCALAPPDATA", "")) / "com.epicgames.eglv2/cache/prod/account"
@@ -22,16 +23,52 @@ def epic_titles(folder=EPIC):
     return titles
 
 
+def _read(path):
+    try:
+        return json.loads(path.read_text("utf-8-sig"))
+    except (OSError, ValueError):
+        return None
+
+
 def epic_library(folder=EPIC_LIBRARY):
-    """Epic Games Launcher'da açık hesabın kütüphanesindeki adlar; kayıt yoksa None. Giriş anahtarlarının durduğu klasöre bakılmaz."""
+    """Epic Games Launcher'da açık hesabın kütüphanesi: [{title, img, dlc, mins}]; kayıt yoksa None.
+    Giriş anahtarlarının durduğu klasöre bakılmaz."""
     try:
         files = [(f.stat().st_mtime, f) for f in folder.glob("*/library-cache.json")]
         if not files:
             return None
-        items = json.loads(max(files)[1].read_text("utf-8-sig"))["items"]      # birden çok hesap girdiyse en son kullanılan
-        return sorted({i["title"] for i in items if i.get("owned", True) and isinstance(i.get("title"), str) and i["title"]})
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        file = max(files)[1]        # birden çok hesap girdiyse en son kullanılan
+        items = _read(file)["items"]
+    except (OSError, KeyError, TypeError):
         return None
+    if not isinstance(items, list):
+        return None
+    try:
+        times = {t["artifactId"]: t["totalTime"] for t in _read(file.with_name("playtime-cache.json"))["items"]}
+    except (KeyError, TypeError):
+        times = {}
+    catalog = _read(folder.parent / "catalog-cache.json")
+    catalog = catalog.get("items") if isinstance(catalog, dict) else None
+    out = {}
+    for i in items:
+        try:
+            if not i.get("owned", True) or not isinstance(i["title"], str) or not i["title"]:
+                continue
+            app = i.get("appId") or {}
+            seconds = times.get(app.get("appName"))
+            row = {"title": i["title"], "img": "", "dlc": False, "mins": int(seconds // 60) if type(seconds) in (int, float) else 0}
+        except (KeyError, AttributeError, TypeError):
+            continue
+        try:        # kapak ve ek paket bilgisi ayrı dosyada; olmasa da oyun listelenir
+            info = catalog[app["itemId"]]["item"]
+            row["dlc"] = bool(info.get("mainGameItem")) or "games" not in {c["path"] for c in info["categories"]}
+            wide = [k for k in info["keyImages"] if k["type"] == "DieselGameBox" and k["url"].startswith("https://")]
+            if wide:
+                row["img"] = quote(max(wide, key=lambda k: k["width"])["url"], safe=":/%") + "?w=640&resize=1"
+        except (KeyError, TypeError, AttributeError):
+            pass
+        out.setdefault(row["title"], row)
+    return sorted(out.values(), key=lambda r: r["title"]) if out or not items else None
 
 
 def steam_appids(folder=None):

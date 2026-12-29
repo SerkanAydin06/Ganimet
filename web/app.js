@@ -285,7 +285,8 @@ function detail(id) {
   const g = known.get(id), d = $("#detail");
   if (!g) return;
   open = id;
-  const facts = [ratingHtml(g) && `${ratingHtml(g)} (${nf.format(g.reviews)} inceleme)`, g.year, g.genres.map(esc).join(", "), g.tr === 2 ? "Türkçe seslendirme" : g.tr === 1 ? "Türkçe destekli" : g.tr === 0 && "Türkçe yok"].filter(Boolean);
+  const facts = [ratingHtml(g) && `${ratingHtml(g)} (${nf.format(g.reviews)} inceleme)`, g.year, g.genres.map(esc).join(", "), g.tr === 2 ? "Türkçe seslendirme" : g.tr === 1 ? "Türkçe destekli" : g.tr === 0 && "Türkçe yok",
+    g.lib && `${g.lib.map(esc).join(" ve ")} kütüphanende`, g.lib && played(g.mins)].filter(Boolean);
   const row = o => {
     const free = !o.price && o.pct === 100, when = o.start && new Date(o.start) > Date.now() ? startText(o) + " itibarıyla" : "";
     const info = [when, !when && o.end && (o.endExact ? "Bitiş " + new Date(o.end).toLocaleString("tr-TR", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }) : left(o)),
@@ -298,7 +299,7 @@ function detail(id) {
   d.innerHTML = `${X}<div class="dart">${picture(g, g.hero || g.img)}${heart(g)}</div><div class="strip" id="strip"></div><div class="dbody">
     <h2 id="dTitle">${esc(g.title)}</h2><div class="facts">${facts.map(f => `<span>${f}</span>`).join("")}</div>
     <p class="desc" id="desc" ${g.desc && g.desc !== g.title ? "" : "hidden"}>${esc(g.desc)}</p>
-    <ul class="offers">${g.offers.map(row).join("")}</ul>
+    ${g.offers.length ? `<ul class="offers">${g.offers.map(row).join("")}</ul>` : ""}
     ${g.free || !g.price ? "" : '<div class="track"><p id="low" aria-live="polite">Fiyat geçmişine bakılıyor…</p><div id="target"></div></div>'}
     ${g.offers.some(o => o.region === "US") ? '<p class="note">ABD fiyatı yazan mağazalarda Türkiye fiyatı farklı olabilir. Ödemeden önce mağaza sayfasında kontrol et.</p>' : ""}
     ${cur === "TRY" ? '<p class="note">TL tutarları güncel kurla hesaplanır, vergi ve kart masrafı dahil değildir.</p>' : ""}
@@ -380,7 +381,7 @@ document.addEventListener("submit", e => {
 // ---------------------------------------------------------------- takvim
 const DAY = 864e5, REMIND = { 0: "Kapalı", 1: "1 saat kala", 3: "3 saat kala", 12: "12 saat kala", 24: "1 gün kala" };
 let calStore = "";
-const PAGES = { takvim: calendarPage, alinan: claimsPage };
+const PAGES = { takvim: calendarPage, kutuphane: libraryPage, alinan: claimsPage };
 const isFreeOffer = o => !o.price && o.pct === 100;
 async function calendarPage() {
   const [r] = await Promise.all([api("/api/games?view=takvim&limit=120"), settings || loadSettings()]);
@@ -414,6 +415,44 @@ async function calendarPage() {
     <div class="chips cals"><button data-cal="" aria-pressed="${!calStore}">Bütün mağazalar</button>${Object.entries(stores).sort((a, b) => b[1] - a[1]).map(([s, n]) => `<button data-cal="${esc(s)}" aria-pressed="${s === calStore}">${esc(s)} <small>${n}</small></button>`).join("")}</div>
     ${dated.length ? `<div class="cal" style="--days:${days};--now:${at(Date.now()).toFixed(1)}%"><div class="days" aria-hidden="true"><span></span><div>${head}</div><span></span></div><ol>${dated.map(row).join("")}</ol></div>` : ""}
     ${undated.length ? `<h2 class="sub">Bitiş tarihi açıklanmayanlar</h2><p class="note">Her an bitebilir, istiyorsan bekletme.</p><div class="grid">${undated.map(card).join("")}</div>` : ""}`;
+}
+
+// ---------------------------------------------------------------- kütüphanem
+const lib = { store: "", sort: "ad", max: 240 };
+const played = m => m >= 60 ? `${nf.format(Math.round(m / 60))} saat oynadın` : m ? `${m} dakika oynadın` : "Henüz oynamadın";
+const fold = s => s.toLocaleLowerCase("tr").normalize("NFKD").replace(/[^\p{L}\p{N}]/gu, "").replace(/ı/g, "i");
+function shelfCard(g) {
+  known.set(g.id, g);
+  return `<article class="card"><div class="art">${picture(g, g.img)}</div>
+    <div class="info"><h3><button data-open="${g.id}" title="${esc(g.title)}">${esc(g.title)}</button></h3>
+    <p class="meta">${g.lib.map(esc).join(" · ")}</p><div class="price"><span class="${g.mins ? "" : "none"}">${played(g.mins)}</span></div></div></article>`;
+}
+async function libraryPage() {
+  const all = await api("/api/library"), steam = status?.account, epic = status?.epic;
+  if (!all.length) return `<div class="empty"><h2>${steam?.hasKey && !steam.synced ? "Kütüphanen okunuyor" : "Kütüphanen henüz boş"}</h2><p>Steam hesabını bağla ya da bu bilgisayarda Epic Games Launcher’a giriş yap. Sahip olduğun oyunlar burada toplanır.</p><p style="margin-top:20px"><button class="cta" data-accounts>Hesapları aç</button></p></div>`;
+  const games = all.filter(g => !g.dlc), stores = {};
+  games.forEach(g => g.lib.forEach(s => stores[s] = (stores[s] || 0) + 1));
+  if (!(lib.store in stores)) lib.store = "";
+  const q = fold(state.q), pick = g => (!lib.store || g.lib.includes(lib.store)) && (!q || fold(g.title).includes(q));
+  const rows = games.filter(pick), extra = all.filter(g => g.dlc && pick(g)), both = games.filter(g => g.lib.length > 1).length;
+  if (lib.sort === "cok") rows.sort((a, b) => b.mins - a.mins);
+  if (lib.sort === "yok") rows.sort((a, b) => a.mins - b.mins);
+  const hours = Math.round(games.reduce((n, g) => n + g.mins, 0) / 60);
+  const hint = !steam ? "Steam oyunların için Steam hesabını bağla." : !steam.hasKey ? "Steam oyunların için hesap penceresine Steam API anahtarını ekle." : !epic ? "Epic oyunların için Epic Games Launcher’a giriş yap." : "";
+  return `<div class="top"><div><h1>Kütüphanem</h1><p>${both ? `${nf.format(both)} oyun iki mağazada da var.` : "Sahip olduğun oyunlar, hepsi bir arada."}</p></div>
+      <div class="won"><div><b>${nf.format(games.length)}</b>oyun</div><div><b>${nf.format(hours)}</b>saat oynadın</div></div></div>
+    <div class="shelf"><div class="chips"><button data-lib="" aria-pressed="${!lib.store}">Hepsi</button>${Object.entries(stores).sort((a, b) => b[1] - a[1]).map(([s, n]) => `<button data-lib="${esc(s)}" aria-pressed="${s === lib.store}">${esc(s)} <small>${nf.format(n)}</small></button>`).join("")}</div>
+      <label class="sort"><span>Sırala</span><select id="libSort">${[["ad", "Ada göre"], ["cok", "En çok oynanan"], ["yok", "En az oynanan"]].map(([v, t]) => `<option value="${v}" ${v === lib.sort ? "selected" : ""}>${t}</option>`).join("")}</select></label></div>
+    ${hint ? `<p class="note hint">${hint} <button class="link" data-accounts>Hesapları aç</button></p>` : ""}
+    ${rows.length || extra.length ? "" : `<div class="empty"><h2>Kütüphanende bulunamadı</h2><p>“${esc(state.q)}” adında bir oyunun yok.</p><p style="margin-top:20px"><button class="cta" data-shops>Mağazalarda ara</button></p></div>`}
+    <div class="grid">${rows.slice(0, lib.max).map(shelfCard).join("")}</div>
+    ${rows.length > lib.max ? `<p class="morelib"><button class="ghost" data-libmore>Kalan ${nf.format(rows.length - lib.max)} oyunu göster</button></p>` : ""}
+    ${extra.length ? `<h2 class="sub">Ek paketler</h2><p class="note">Oyunların için aldığın eklentiler. Oyun sayısına dahil değiller.</p><div class="grid">${extra.map(shelfCard).join("")}</div>` : ""}`;
+}
+function setView(v) {
+  if ((v === "kutuphane") !== (state.view === "kutuphane")) { state.q = $("#q").value = ""; }      // kütüphane araması mağazalara taşınmasın
+  state.view = v; lib.max = 240;
+  $("#q").placeholder = v === "kutuphane" ? "Kütüphanende ara" : "Bütün mağazalarda oyun ara";
 }
 
 // ---------------------------------------------------------------- aldıklarım
@@ -531,7 +570,7 @@ async function poll() {
     drawVersion();
     $("#update").hidden = !status.update;
     if (!$("#update").disabled) $("#update").textContent = `Güncelle (${status.update})`;
-    const n = { istek: status.wish || "", hepsi: status.total, bedava: status.free, takvim: "", alinan: status.claims || "" };
+    const n = { istek: status.wish || "", hepsi: status.total, bedava: status.free, takvim: "", kutuphane: status.library || "", alinan: status.claims || "" };
     for (const k in n) $(`[data-view=${k}] b`).textContent = n[k] === "" ? "" : nf.format(n[k]);
     if (genres !== (genres = status.genres.join())) $("#genres").innerHTML = '<button data-v="">Hepsi</button>' + status.genres.map(x => `<button data-v="${esc(x)}">${esc(x)}</button>`).join("");
     drawControls();
@@ -637,6 +676,10 @@ document.addEventListener("click", e => {
   else if (d.claim) claim(d.claim);
   else if (d.unclaim) unclaim(d.unclaim);
   else if ("snack" in d) { $("#snack").hidden = true; if (d.snack) snackDo?.(); }
+  else if ("lib" in d) { lib.store = d.lib; load().then(() => $(`[data-lib="${CSS.escape(lib.store)}"]`)?.focus()); }
+  else if ("libmore" in d) { lib.max = Infinity; load(); }
+  else if ("accounts" in d) accountDialog();
+  else if ("shops" in d) { const q = state.q; setView("hepsi"); state.q = $("#q").value = q; drawStage(); update(); }
   else if ("cal" in d) { calStore = d.cal; load().then(() => $(`[data-cal="${CSS.escape(calStore)}"]`)?.focus()); }
   else if (t.id === "settings" || "settings" in d) settingsDialog();
   else if ("test" in d) api("/api/settings/test", { method: "POST" }).then(() => $("#setNote").textContent = "Gönderildi. Birkaç saniye içinde sağ altta görünmezse Windows’un bildirim ayarlarına bak.").catch(() => {});
@@ -646,7 +689,7 @@ document.addEventListener("click", e => {
   else if (t.id === "account") accountDialog();
   else if (d.acc) d.acc === "nokey" ? accountAction("key", "") : accountAction(d.acc);
   else if (d.stage) { stage.forEach(g => g.on = g.id === d.stage); drawStage(); $(`[data-stage="${d.stage}"]`).focus({ preventScroll: true }); }
-  else if (d.view) { state.view = d.view; scrollTo(0, 0); drawStage(); update(); }
+  else if (d.view) { setView(d.view); scrollTo(0, 0); drawStage(); update(); }
   else if (d.cur) { cur = localStorage.cur = d.cur; drawStage(); update(); }
   else if (d.store) { state.stores.has(d.store) ? state.stores.delete(d.store) : state.stores.add(d.store); update(); }
   else if (t.closest("[data-filter]")) { drop(); state[t.closest("[data-filter]").dataset.filter] = d.v; update(); }
@@ -665,10 +708,11 @@ $("#detail").addEventListener("close", () => {
   $("#detail video")?.pause(); $("#detail video")?.remove();      // pencere kapanınca ses sürmesin
   const b = $(`.card [data-open="${open}"]`); b?.focus({ preventScroll: true }); });
 $("#dlc").addEventListener("change", e => { state.dlc = e.target.checked; drawControls(); load(); });
+$("#page").addEventListener("change", e => { if (e.target.id === "libSort") { lib.sort = e.target.value; load().then(() => $("#libSort")?.focus()); } });
 $("#hideowned").addEventListener("change", e => { state.hideowned = e.target.checked; drawControls(); load(); });
 $("#sort").addEventListener("change", e => { state.sort = e.target.value; load(); });
 let typing;
-$("#q").addEventListener("input", e => { clearTimeout(typing); typing = setTimeout(() => { state.q = e.target.value.trim(); if (state.q && PAGES[state.view]) state.view = "hepsi"; drawStage(); update(); }, 350); });
+$("#q").addEventListener("input", e => { clearTimeout(typing); typing = setTimeout(() => { state.q = e.target.value.trim(); if (state.q && PAGES[state.view] && state.view !== "kutuphane") state.view = "hepsi"; drawStage(); update(); }, 350); });
 document.addEventListener("keydown", e => {
   const box = e.key === "Escape" && $('[data-drop][aria-expanded="true"]');
   if (box) { drop(); box.focus(); }

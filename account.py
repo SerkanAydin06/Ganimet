@@ -67,9 +67,10 @@ def wishlist(steamid):
 
 
 def owned(steamid, key):
-    q = urllib.parse.urlencode({"key": key, "steamid": steamid, "include_played_free_games": 1})
+    """[{appid, title, mins}]: kütüphanedeki oyunlar ve oynama süreleri."""
+    q = urllib.parse.urlencode({"key": key, "steamid": steamid, "include_played_free_games": 1, "include_appinfo": 1})
     r = sources.fetch("https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/?" + q, 0)
-    return [g["appid"] for g in r.get("response", {}).get("games", [])]
+    return [{"appid": g["appid"], "title": g.get("name") or "", "mins": g.get("playtime_forever") or 0} for g in r.get("response", {}).get("games", [])]
 
 
 def wishlist_offers(appids):
