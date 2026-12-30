@@ -22,7 +22,7 @@ import account
 import library
 import sources
 
-VERSION = "1.12.0"
+VERSION = "1.13.0"
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
 # Paketlenmiş uygulama verisini kullanıcı klasöründe tutar; güncelleme silmesin.
@@ -32,7 +32,6 @@ PORT = 8787
 FREE_EVERY = 30 * 60
 DEALS_EVERY = 6 * 3600
 MAJOR = {"Steam", "Epic Games", "GOG", "Ubisoft"}
-QUIET_STORES = {"itch.io", "Diğer"}     # listede görünür, bildirim göndermez
 
 SOURCES = {     # ad: (fonksiyon, yenileme aralığı)
     "Epic bedava": (sources.epic_free, FREE_EVERY),
@@ -44,6 +43,7 @@ STEAM = [f"Steam {i + 1}" for i in range(sources.STEAM_PARTS)]
 for i, name in enumerate(STEAM):
     SOURCES[name] = (functools.partial(sources.steam_deals, i), DEALS_EVERY)
 SHOPS = list(sources.CHEAPSHARK_STORES.values())
+LOUD = {"Steam", "GOG", *SHOPS}     # bedavaları bildirilen mağazalar; ötekiler (itch.io, anahtar siteleri...) yalnızca listede görünür
 for sid, name in sources.CHEAPSHARK_STORES.items():
     SOURCES[name] = (functools.partial(sources.cheapshark_deals, sid), DEALS_EVERY)
 # İstek sınırı olan servisler: her seferinde bir parça, aralarında en az bu kadar saniye.
@@ -61,6 +61,7 @@ STALE = 3 * 86400       # bu kadar süredir yenilenemeyen kaynağın fiyatları 
 SEEN_KEEP = 21 * 86400  # kampanya biteli bu kadar olduysa yeniden gelince yine bildirilir
 KEEP = {"favs.json", "claims.json", "settings.json"}    # yeniden oluşturulamayanlar; yedeğiyle birlikte yazılır
 RETRY_AFTER = 10 * 60   # hata veren kaynağı yeniden deneme
+RETRY_OFFLINE = 60      # internet yoksa (uykudan yeni uyanınca da olur) daha sık
 
 
 def load(name, default):
@@ -142,6 +143,22 @@ def valid_setting(k, v):
     return k in ("free", "wish", "epic", "inapp") and type(v) is bool or k == "remind" and type(v) is int and v in REMIND_HOURS
 
 
+ROMAN = {"ii": "2", "iii": "3", "iv": "4", "v": "5", "vi": "6", "vii": "7", "viii": "8", "ix": "9"}
+
+
+def matcher(q):
+    """Aramadaki her sözcük başlıktaki bir sözcüğün başı olmalı, sayılar aynen: "red dead 2". "II" ile "2" aynıdır, bitişik yazılan da bulunur: "reddead"."""
+    words = [w for w in map(norm, q.split()) if w]
+    whole, words = "".join(words), [ROMAN.get(w, w) for w in words]
+
+    def fits(title):
+        if whole in norm(title):
+            return True
+        have = [ROMAN.get(t, t) for t in map(norm, re.split(r"[\s:/–—-]+", title))]
+        return all(any(t == w if w.isdigit() else t.startswith(w) for t in have) for w in words)
+    return fits
+
+
 def pending(o, now):
     return bool(o["start"]) and (parse_time(o["start"]) or 0) > now
 
@@ -149,8 +166,8 @@ def pending(o, now):
 def group_offers(offers, assets):
     """Aynı oyunun farklı mağazalardaki tekliflerini tek kayıtta birleştirir."""
     groups, now = {}, time.time()
-    # Resmi kaynaklar önce: başlık, bitiş saati ve bölge fiyatı onlardan gelsin.
-    for o in sorted(offers, key=lambda o: not o["official"]):
+    # Resmi kaynaklar önce: başlık, bitiş saati ve bölge fiyatı onlardan gelsin. CheapShark (US) en sonda: ek paketleri oyundan ayırmıyor.
+    for o in sorted(offers, key=lambda o: (not o["official"], o["region"] == "US")):
         end = parse_time(o["end"])
         if end and end < now:
             continue
@@ -167,7 +184,7 @@ def group_offers(offers, assets):
             }
         for f in ("appid", "hero", "year", "genres", "desc"):
             g[f] = g[f] or o[f]
-        if o["kind"] == "game":
+        if o["kind"] == "game" and o["region"] != "US":
             g["kind"] = "game"
         if o.get("tr") is not None:     # bir mağazada Türkçe olması yeter
             g["tr"] = max(o["tr"], g["tr"] or 0)
@@ -260,7 +277,7 @@ class Store:
         self.updated = cache.get("updated", {})
         self.rate = cache.get("rate")
         self.assets = load("assets.json", {})
-        self.errors, self.busy, self.tried = {}, set(), {}
+        self.errors, self.busy, self.tried, self.retry = {}, set(), {}, {}
         self.queue_at = {}
         self.account = load("account.json", {})
         if self.account.get("key") and "games" not in self.account:     # 1.11 öncesi: oyun adları hiç alınmamış
@@ -310,6 +327,7 @@ class Store:
         except Exception as e:      # bir kaynak bozulursa eski verisi kalır, diğerleri sürer
             with self.lock:
                 self.errors[name] = f"{type(e).__name__}: {e}"
+                self.retry[name] = RETRY_OFFLINE if isinstance(e, OSError) and not hasattr(e, "code") else RETRY_AFTER
                 if getattr(e, "code", None) == 429:     # sınıra takıldı: aynı servisin tüm sırasını beklet
                     wait = e.headers.get("Retry-After") or ""
                     pause = max(int(wait) if wait.isdigit() else 0, BLOCK_PAUSE)
@@ -528,7 +546,7 @@ class Store:
         due = [n for n, (_, every) in SOURCES.items()
                if (force or now - self.updated.get(n, 0) > every)
                and (n != WISHLIST or self.account) and (n != HEARTS or self.heart_appids())
-               and not (n in self.errors and now - self.tried.get(n, 0) < RETRY_AFTER)]
+               and not (not force and n in self.errors and now - self.tried.get(n, 0) < self.retry.get(n, RETRY_AFTER))]
         for i, (names, gap) in enumerate(QUEUES):
             waiting = sorted((n for n in due if n in names), key=lambda n: self.updated.get(n, 0))
             due = [n for n in due if n not in names]
@@ -554,8 +572,9 @@ class Store:
         missing = {k for k in keys if not have(self.assets.get(k, {}))}
         if missing:
             found = sources.steam_assets(missing)
+            found = {k: a if "img" in a else {**self.assets.get(k, {}), **a} for k, a in found.items()}     # mağazadan kalkan oyunun eski kapağı dursun
             with self.lock:
-                self.assets.update(found)
+                self.assets = {k: a for k, a in self.assets.items() if a.get("at", 0) >= old - ASSET_KEEP} | found      # çoktandır görünmeyenler atılır
                 save("assets.json", self.assets)
             self.rebuild()
 
@@ -566,7 +585,7 @@ class Store:
             seen = self.seen()
             current = {f"{g['id']}:{o['store']}": g for g in self.games
                        if g["free"] and not g["soon"] and g["kind"] == "game"
-                       for o in g["offers"] if o["price"] == 0 and o["store"] not in QUIET_STORES}
+                       for o in g["offers"] if o["price"] == 0 and o["store"] in LOUD}
             me = self.me()
             deals = {me.key(g): g for g in self.games if me.due(g)}
             current = {k: g for k, g in current.items() if not me.wants(g) and not me.got(g)}     # bunların kendi bildirimi var
@@ -612,7 +631,7 @@ class Store:
                 if not g["free"] or g["soon"] or g["kind"] != "game" or me.got(g):
                     continue
                 for o in g["offers"]:
-                    if o["price"] or o["pct"] != 100 or not o["end"] or o["store"] in QUIET_STORES or pending(o, now):
+                    if o["price"] or o["pct"] != 100 or not o["end"] or o["store"] not in LOUD or pending(o, now):
                         continue
                     left = (parse_time(o["end"]) or 0) - now if o["endExact"] else None
                     if 0 < left <= hours * 3600 if left is not None else o["end"][:10] == f"{today:%Y-%m-%d}" and today.hour >= 10:
@@ -707,9 +726,9 @@ def query(games, p, me=None):
         rows = [g for g in games if g["free"] and not g["soon"] and not me.claimed(g)]
     else:
         rows = [g for g in games if not g["soon"] and g["pct"] > 0 and not (g["free"] and me.claimed(g))]
-    q = norm(p.get("q", ""))
-    if q:
-        rows = [g for g in rows if q in norm(g["title"])]
+    if norm(p.get("q", "")):
+        fits = matcher(p["q"])
+        rows = [g for g in rows if fits(g["title"])]
     min_pct, max_price, min_rating = num("pct", 0), num("max", 1e9), num("rating", 0)
     genre, dlc = p.get("genre"), p.get("dlc") == "1"
     rows = [g for g in rows if g["pct"] >= min_pct and g["price"] <= max_price
@@ -727,6 +746,10 @@ def query(games, p, me=None):
     rows.sort(key=SORTS.get(p.get("sort"), SORTS["onerilen"]))
     if view == "istek":
         rows.sort(key=lambda g: g["pct"] == 0)
+    if view == "hepsi" and p.get("sort", "onerilen") == "onerilen":     # sahip olunan bedavalar en başı kaplamasın
+        rows.sort(key=lambda g: SORTS["onerilen"](g) if not (g["free"] and me.got(g)) else (0, -g["score"]))
+    if view == "bedava":        # zaten sahip olunanlar sona
+        rows.sort(key=me.got)
     offset, limit = max(0, int(num("offset", 0))), min(120, max(1, int(num("limit", 48))))
     return {"total": len(rows), "stores": counts, "games": [me.mark(g) for g in rows[offset:offset + limit]]}
 
@@ -750,6 +773,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")     # başka bir site sayfayı kendi içinde gösterip tıklatamasın
         self.end_headers()
         self.wfile.write(body)
 
@@ -794,7 +818,11 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/auth/steam":
                 return self.go(account.login_url(self.headers["Host"]))
             if url.path == "/auth/steam/return":
-                steamid = account.verify(p)
+                try:
+                    steamid = account.verify(p)
+                except OSError as e:        # Steam'e ulaşılamadı: hata metni yerine "yeniden dene" sayfası
+                    print("Steam girişi doğrulanamadı:", e, file=sys.stderr)
+                    steamid = None
                 if steamid:
                     STORE.login(steamid)
                 if ARGS.desktop:        # giriş tarayıcıda yapıldı, uygulama kendi penceresinde
@@ -806,7 +834,8 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/search":
                 rows, errors = sources.live_search(p.get("q", "")[:80]) if len(p.get("q", "")) > 1 else ([], [])
                 games = group_offers(rows, STORE.assets)
-                games.sort(key=lambda g: (norm(p["q"]) not in norm(g["title"]), -g["reviews"]) if p.get("q") else 0)
+                fits = matcher(p.get("q", ""))
+                games.sort(key=lambda g: (not fits(g["title"]), -g["reviews"]))
                 me = STORE.me()
                 return self.send(200, {"games": [me.mark(g) for g in games[:40]], "errors": errors})
             name = "index.html" if url.path == "/" else url.path.lstrip("/")
@@ -822,6 +851,15 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.local():
             return self.send(403, {"error": "yasak"})
+        try:
+            return self.post()
+        except (ConnectionError, TimeoutError):
+            return None
+        except Exception as e:      # disk dolu gibi: sayfa bağlantı koptu sanmasın
+            print("İstek hatası:", self.path, type(e).__name__, e, file=sys.stderr)
+            return self.send(500, {"error": "İşlem tamamlanamadı. Yeniden dene."})
+
+    def post(self):
         if self.path == "/api/refresh":
             if not STORE.busy:
                 threading.Thread(target=STORE.refresh, args=(True,), daemon=True).start()

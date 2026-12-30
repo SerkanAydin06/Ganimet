@@ -186,7 +186,8 @@ function drawEmpty(r) {
     else message("İstek listende indirim yok", `${nf.format(a.wishlist)} oyunu takip ediyoruz. Biri indirime girince bildirim gelir.`);
   } else if (!r.total) {
     if (status?.busy.length && !filtered()) message("Mağazalar taranıyor", "İlk tarama bir iki dakika sürer. Oyunlar geldikçe burada görünecek.");
-    else if (state.view === "bedava" && !filtered() && status?.claims) message("Hepsini aldın", "Yeni bir bedava oyun çıkınca bildirim gelir.");
+    else if (state.view === "bedava" && !filtered() && !state.hideowned && status?.claims) message("Hepsini aldın", "Yeni bir bedava oyun çıkınca bildirim gelir.");
+    else if (state.hideowned && !filtered()) message("Hepsi zaten sende var", "Sahip olduklarını da görmek için Göster menüsündeki seçeneği kapat.");
     else message("Bu aramaya uyan fırsat yok", state.q ? "İndirimde olmayan sonuçlar aşağıda listelenir." : "Filtreleri gevşetmeyi dene.");
   }
 }
@@ -269,7 +270,7 @@ function drawStage() {
         ${worth ? `<span>Normal fiyatı <b>${money(worth)}</b></span>` : ""}</div>
       <h1>${esc(g.title)}</h1>
       ${g.desc && g.desc !== g.title ? `<p>${esc(g.desc)}</p>` : ""}
-      <div class="act"><a class="cta free" data-ask="${g.id}" href="${link(o.url)}" target="_blank" rel="noopener noreferrer">Hesabına ekle</a>
+      <div class="act"><a class="cta free" data-ask="${g.id}" href="${link(o.url)}" target="_blank" rel="noopener noreferrer">${o.store === "Steam anahtarı" ? "Anahtarı al" : "Hesabına ekle"}</a>
         <button class="ghost" data-claim="${g.id}">Aldım</button>
         <button class="ghost" data-open="${g.id}">Ayrıntılar</button></div></div></div>
     <div class="rail">${(stage.indexOf(g) < 4 ? stage : [g, ...stage.filter(x => x !== g)]).slice(0, 6).map(x => `<button data-stage="${x.id}" aria-pressed="${!!x.on}">${picture(x, x.img)}
@@ -397,7 +398,7 @@ async function calendarPage() {
   const at = t => Math.min(100, Math.max(0, (t - t0) / span * 100));
   const dated = rows.filter(x => x.end).sort((a, b) => a.end - b.end || a.g.title.localeCompare(b.g.title, "tr"));
   const undated = rows.filter(x => !x.end && !x.g.soon).map(x => x.g);
-  const ending = all.filter(x => x.end && x.end < t0 + DAY && x.start <= Date.now()).length, coming = all.filter(x => x.start > Date.now()).length;
+  const ending = all.filter(x => !x.g.got && x.end && x.end < t0 + DAY && x.start <= Date.now()).length, coming = all.filter(x => x.start > Date.now()).length;
   const head = Array.from({ length: days }, (_, i) => { const d = new Date(t0); d.setDate(d.getDate() + i); return `<span class="${[0, 6].includes(d.getDay()) ? "off" : ""}"><small>${i ? d.toLocaleDateString("tr-TR", { weekday: "short" }) : "Bugün"}</small>${d.getDate()}</span>`; }).join("");
   const row = ({ g, o, start, end }) => {
     const soon = start > Date.now(), a = soon ? at(start) : 0, b = Math.max(at(end), a + 1.2), last = end < t0 + DAY;
@@ -406,7 +407,7 @@ async function calendarPage() {
     const place = b - a > 34 ? `left:${a}%;width:${(b - a) * (end - t0 > span ? .82 : 1)}%` : b < 62 ? `left:${b}%` : `right:${100 - a}%`;
     return `<li class="run${last && !soon ? " last" : ""}"><div class="game">${picture(g, g.img)}<div><h3><button data-open="${g.id}">${esc(g.title)}</button></h3><small>${esc(o.store)}</small></div></div>
       <div class="lane"><i class="${soon ? "soon" : ""}${(end - t0) > span ? " on" : ""}" style="left:${a}%;width:${b - a}%"></i><span class="${b - a > 34 && !soon ? "in" : ""}" style="${place}">${text}</span></div>
-      ${claimable(g) ? `<button class="got" data-claim="${g.id}" aria-label="${esc(g.title)}: aldım, listeden kaldır">Aldım</button>` : "<span></span>"}</li>`;
+      ${g.got ? '<span class="have">Sende var</span>' : claimable(g) ? `<button class="got" data-claim="${g.id}" aria-label="${esc(g.title)}: aldım, listeden kaldır">Aldım</button>` : "<span></span>"}</li>`;
   };
   if (!all.length) return `<div class="empty"><h2>${status?.claims ? "Hepsini aldın" : "Şu an bedava oyun yok"}</h2><p>Yeni bir bedava oyun çıkınca burada görünür.</p></div>`;
   return `<div class="top"><div><h1>Bedava oyun takvimi</h1>
@@ -418,6 +419,7 @@ async function calendarPage() {
 }
 
 // ---------------------------------------------------------------- kütüphanem
+const ROMAN = { ii: "2", iii: "3", iv: "4", v: "5", vi: "6", vii: "7", viii: "8", ix: "9" };
 const lib = { store: "", sort: "ad", max: 240 };
 const played = m => m >= 60 ? `${nf.format(Math.round(m / 60))} saat oynadın` : m ? `${m} dakika oynadın` : "Henüz oynamadın";
 const fold = s => s.toLocaleLowerCase("tr").normalize("NFKD").replace(/[^\p{L}\p{N}]/gu, "").replace(/ı/g, "i");
@@ -433,7 +435,9 @@ async function libraryPage() {
   const games = all.filter(g => !g.dlc), stores = {};
   games.forEach(g => g.lib.forEach(s => stores[s] = (stores[s] || 0) + 1));
   if (!(lib.store in stores)) lib.store = "";
-  const q = fold(state.q), pick = g => (!lib.store || g.lib.includes(lib.store)) && (!q || fold(g.title).includes(q));
+  const num = t => ROMAN[t] || t, whole = fold(state.q), words = state.q.split(/\s+/).map(fold).filter(Boolean).map(num);
+  const named = title => fold(title).includes(whole) || words.every(w => title.split(/[\s:/–—-]+/).map(fold).map(num).some(t => /^\d+$/.test(w) ? t === w : t.startsWith(w)));      // sunucudaki aramayla aynı kural
+  const pick = g => (!lib.store || g.lib.includes(lib.store)) && named(g.title);
   const rows = games.filter(pick), extra = all.filter(g => g.dlc && pick(g)), both = games.filter(g => g.lib.length > 1).length;
   if (lib.sort === "cok") rows.sort((a, b) => b.mins - a.mins);
   if (lib.sort === "yok") rows.sort((a, b) => a.mins - b.mins);
@@ -499,11 +503,12 @@ document.addEventListener("click", async e => {
   const a = inWindow && e.target.closest('a[target="_blank"]');
   if (!a || !a.href.startsWith("https://")) return;
   e.preventDefault();
-  const ask = "ask" in a.dataset;
+  const ask = "ask" in a.dataset, wait = setTimeout(() => ask || snack("Açılıyor…", "", null, 10), 500);      // aracı adres çözülürken sessiz kalma
   try {
     const { app } = await api("/api/open", { method: "POST", body: a.href });
-    if (app && !ask) snack(`${app} uygulamasında açılıyor.`, "", null, 4);
-  } catch { snack("Sayfa açılamadı. Yeniden dene."); }
+    clearTimeout(wait);
+    if (!ask) app ? snack(`${app} uygulamasında açılıyor.`, "", null, 4) : $("#snack span")?.textContent === "Açılıyor…" && ($("#snack").hidden = true);
+  } catch { clearTimeout(wait); snack("Sayfa açılamadı. Yeniden dene."); }
 });
 // Mağazaya gidip dönünce tek dokunuşla işaretlensin.
 document.addEventListener("click", e => {
@@ -582,6 +587,7 @@ async function poll() {
     $("#ver").hidden = false;
     drawVersion();
     $("#update").hidden = !status.update;
+    if (!status.update) $("#update").disabled = false;
     if (!$("#update").disabled) $("#update").textContent = `Güncelle (${status.update})`;
     const n = { istek: status.wish || "", hepsi: status.total, bedava: status.free, takvim: "", kutuphane: status.library || "", alinan: status.claims || "" };
     for (const k in n) $(`[data-view=${k}] b`).textContent = n[k] === "" ? "" : nf.format(n[k]);
@@ -746,7 +752,7 @@ document.addEventListener("click", e => {
   e.preventDefault();
   window.pywebview.api.login();
   $("#acc").close();
-  state.view = "istek"; drawStage(); update();
+  setView("istek"); drawStage(); update();
   message("Tarayıcıda Steam girişini tamamla", "Girişi bitirince Ganimet kendiliğinden öne gelir.");
   clearTimeout(polling); polling = setTimeout(poll, 3000);
 });

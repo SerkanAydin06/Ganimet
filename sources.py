@@ -163,7 +163,7 @@ def steam_assets(appids):
         except Exception as e:
             skipped("Steam görselleri", e)
             return {}
-        found = {}
+        found = {i: {"img2": "", "hero2": "", "at": int(time.time())} for i in ids}       # mağazadan kalkmış olanlar her taramada yeniden sorulmasın
         for it in r.get("response", {}).get("store_items", []):
             a = it.get("assets") or {}
             fmt = a.get("asset_url_format")
@@ -358,6 +358,9 @@ def epic_free():
     return out
 
 
+STEAM_KEY = "Steam anahtarı"      # Steam'de değil, başka bir sitede üyelikle dağıtılan anahtar
+
+
 def gamerpower_free():
     names = [("Epic Games Store", "Epic Games"), ("Steam", "Steam"), ("GOG", "GOG"), ("Itch.io", "itch.io")]
     out = []
@@ -366,17 +369,19 @@ def gamerpower_free():
         if "PC" not in plats:
             continue
         m = re.search(r"\(([^()]*)\)\s*(?:Key\s*)?Giveaway\s*$", g["title"], re.I)
+        title = re.sub(r"\s*(\([^()]*\))?\s*((Steam|Epic|GOG)?\s*Key\s*)?Giveaway\s*$", "", g["title"], flags=re.I)
+        kind = "game" if g["type"] in ("Game", "Early Access") and not re.search(r"\b(playtest|beta|demo)\b", g["title"], re.I) else "dlc"
         store = next((n for p, n in names if p in plats), None)
         if not store:
-            low = m.group(1).lower() if m else ""
-            store = "IndieGala" if "indiegala" in low else "Diğer"
-        title = re.sub(r"\s*(\([^()]*\))?\s*(Key\s*)?Giveaway\s*$", "", g["title"], flags=re.I)
+            shop = m.group(1).strip() if m else ""
+            store = "IndieGala" if "indiegala" in shop.lower() else shop if kind == "game" and re.fullmatch(r"[\w .'-]{2,20}", shop) else "Diğer"
+        elif store == "Steam" and re.search(r"\bKey\s+Giveaway\s*$", g["title"], re.I):
+            store = STEAM_KEY
         worth = re.sub(r"[^\d.]", "", g.get("worth") or "")
         end = g.get("end_date")
         out.append(offer(title, store, 0.0, float(worth) if worth else 0.0, g["open_giveaway_url"],
                          img=g.get("image") or "", hero=g.get("image") or "", desc=html.unescape(g.get("description") or ""),
-                         kind="game" if g["type"] in ("Game", "Early Access")
-                         and not re.search(r"\b(playtest|beta|demo)\b", title, re.I) else "dlc",
+                         kind=kind,
                          end=end.replace(" ", "T") if end and end != "N/A" else None,
                          pct=100, official=False))
     return out

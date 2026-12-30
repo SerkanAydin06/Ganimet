@@ -68,6 +68,7 @@ Bu proje adı geçen mağazalarla bağlantılı değildir.
 | `app.py` | Yerel sunucu, tarama zamanlaması, bildirimler |
 | `sources.py` | Mağaza kaynakları |
 | `account.py` | Steam girişi ve istek listesi |
-| `library.py` | Bilgisayarda kurulu oyunlar |
+| `library.py` | Bilgisayardaki Steam ve Epic kayıtları |
+| `opener.py` | Mağaza sayfalarını kendi uygulamasında açar |
 | `web/` | Arayüz |
 | `tests/` | Testler; internete çıkmaz, kullanıcı verisine dokunmaz |

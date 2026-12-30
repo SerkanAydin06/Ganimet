@@ -138,7 +138,8 @@ class Desktop:
                     app.UPDATE["state"] = "installing"
                     time.sleep(4)
                 self.update()
-                return
+                if self.quitting:
+                    return
             self.check.wait(5)
 
     def request_check(self):
@@ -156,9 +157,16 @@ class Desktop:
             app.toast("Ganimet güncellendi", f"Artık {app.VERSION} sürümünü kullanıyorsun.")
 
     def update(self):
-        if self.quitting or not update.staged():
+        if self.quitting:
             return
-        update.begin(hidden=not self.visible)
+        try:
+            if not update.staged():
+                raise OSError("inen dosyalar bulunamadı")
+            update.begin(hidden=not self.visible)
+        except OSError as e:        # virüs koruması dosyayı silmiş olabilir; pencere "kuruluyor" yazısında kalmasın
+            print("Güncelleme başlatılamadı:", e, file=sys.stderr)
+            app.UPDATE.update(ready=None, state="error")
+            return
         self.quit()
 
     def show(self):
