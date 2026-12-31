@@ -22,7 +22,7 @@ import account
 import library
 import sources
 
-VERSION = "1.14.0"
+VERSION = "1.15.0"
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
 # Paketlenmiş uygulama verisini kullanıcı klasöründe tutar; güncelleme silmesin.
@@ -55,7 +55,7 @@ SOURCES[HEARTS] = (lambda: account.wishlist_offers(STORE.heart_appids()), 3600)
 BLOCK_PAUSE = 20 * 60   # 429 sonrası en az bekleme
 ASSET_KEEP = 30 * 86400  # görsel ve dil bilgisini tazeleme aralığı
 LOW_KEEP = 24 * 3600     # en düşük fiyat bilgisini saklama süresi
-SETTINGS = {"free": True, "wish": True, "remind": 3, "epic": True, "inapp": True}     # bildirimler; remind: bitmeden kaç saat önce, 0 kapalı; epic: Epic kütüphanesi işaretlensin mi; inapp: mağazalar kendi uygulamasında açılsın mı
+SETTINGS = {"small": False, "free": True, "wish": True, "remind": 3, "epic": True, "inapp": True}     # bildirimler; remind: bitmeden kaç saat önce, 0 kapalı; epic: Epic kütüphanesi işaretlensin mi; inapp: mağazalar kendi uygulamasında açılsın mı
 REMIND_HOURS = (0, 1, 3, 12, 24)
 STALE = 3 * 86400       # bu kadar süredir yenilenemeyen kaynağın fiyatları gösterilmez
 SEEN_KEEP = 21 * 86400  # kampanya biteli bu kadar olduysa yeniden gelince yine bildirilir
@@ -140,7 +140,7 @@ def clean_backup(data):
 
 
 def valid_setting(k, v):
-    return k in ("free", "wish", "epic", "inapp") and type(v) is bool or k == "remind" and type(v) is int and v in REMIND_HOURS
+    return k in ("free", "wish", "epic", "inapp", "small") and type(v) is bool or k == "remind" and type(v) is int and v in REMIND_HOURS
 
 
 ROMAN = {"ii": "2", "iii": "3", "iv": "4", "v": "5", "vi": "6", "vii": "7", "viii": "8", "ix": "9"}
@@ -245,12 +245,12 @@ def group_offers(offers, assets):
 class Me:
     """Kullanıcının istek listesi ve sahip oldukları; oyunları buna göre işaretler."""
 
-    def __init__(self, acc=None, favs=None, installed=((), ()), claims=None):
+    def __init__(self, acc=None, favs=None, installed=((), ()), claims=None, small=False):
         acc, self.favs = acc or {}, favs or {}
         self.wish, self.own = set(acc.get("wishlist", [])), set(acc.get("owned", [])) | set(installed[0])
         self.titles = {norm(t) for t in installed[1]}
         self.hearts = {f["appid"] for f in self.favs.values() if f.get("appid")}
-        self.claims = claims or {}
+        self.claims, self.small = claims or {}, small
         self.claim_apps = {c["appid"] for c in self.claims.values() if c.get("appid")}
 
     def claimed(self, g):
@@ -279,6 +279,11 @@ class Me:
 
     def owned(self, g):
         return g["appid"] in self.own or self.claimed(g) or bool(self.titles) and norm(g["title"]) in self.titles
+
+    def fine(self, g, o):
+        """Küçük mağazaların (itch.io, IndieGala...) bedavaları çoğunlukla amatör işi: yalnızca Steam'de çok beğenilenler gösterilir."""
+        return (self.small or o["store"] in MAJOR or o["price"] > 0 or o["pct"] < 100 or g["kind"] != "game"
+                or (g["rating"] or 0) >= 80 and g["reviews"] >= 500)
 
     def got(self, g):
         """Bedava dağıtımı kaçırmış sayılmaz: Aldım denmiş, Steam'de var ya da dağıtım yalnızca Epic'te ve orada zaten var."""
@@ -399,7 +404,7 @@ class Store:
 
     def me(self):
         apps, titles = self.installed
-        return Me(self.account, self.favs, (apps, [*titles, *(r["title"] for r in self.epic or ())] if self.settings["epic"] else titles), self.claims)
+        return Me(self.account, self.favs, (apps, [*titles, *(r["title"] for r in self.epic or ())] if self.settings["epic"] else titles), self.claims, small=self.settings["small"])
 
     def scan_library(self):
         self.installed = library.steam_appids(), library.epic_titles()
@@ -602,11 +607,10 @@ class Store:
         say_free = toast if self.settings["free"] else lambda *a: None      # kapalıyken de görüldü sayılır, açınca birikmez
         say_wish = toast if self.settings["wish"] else lambda *a: None
         with self.notify_lock:
-            seen, now = self.seen(), time.time()
+            seen, now, me = self.seen(), time.time(), self.me()
             current = {f"{g['id']}:{o['store']}": g for g in self.games
                        if g["free"] and not g["soon"] and g["kind"] == "game"
-                       for o in g["offers"] if free_now(o, now) and o["store"] in LOUD}
-            me = self.me()
+                       for o in g["offers"] if free_now(o, now) and o["store"] in LOUD and me.fine(g, o)}
             deals = {me.key(g): g for g in self.games if me.due(g)}
             current = {k: g for k, g in current.items() if not me.wants(g) and not me.got(g)}     # bunların kendi bildirimi var
             seen = seen or {}
@@ -651,7 +655,7 @@ class Store:
                 if not g["free"] or g["soon"] or g["kind"] != "game" or me.got(g):
                     continue
                 for o in g["offers"]:
-                    if not free_now(o, now) or not o["end"] or o["store"] not in LOUD:
+                    if not free_now(o, now) or not o["end"] or o["store"] not in LOUD or not me.fine(g, o):
                         continue
                     left = (parse_time(o["end"]) or 0) - now if o["endExact"] else None
                     if 0 < left <= hours * 3600 if left is not None else o["end"][:10] == f"{today:%Y-%m-%d}" and today.hour >= 10:
@@ -735,6 +739,8 @@ def visible(games, view, me, now):
         rows = ((g, [o for o in g["offers"] if free_now(o, now)]) for g in games if g["free"] and not me.claimed(g))
     else:
         rows = ((g, [o for o in g["offers"] if o["pct"] > 0 and not pending(o, now)]) for g in games if not (g["free"] and me.claimed(g)))
+    if view != "istek":
+        rows = ((g, [o for o in hits if me.fine(g, o)]) for g, hits in rows)
     return [(g, hits) for g, hits in rows if hits]
 
 

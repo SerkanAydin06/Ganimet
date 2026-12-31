@@ -52,4 +52,15 @@ calls = []; sources.fetch = fake; sources.time.sleep = lambda n: None
 got = {o["appid"]: (o["price"], o["base"], o["pct"]) for o in sources.steam_deals(0)}
 assert got[1] == (24.99, 49.99, 50) and got[2] == (4.19, 10.49, 60) and got[3] == (3.59, 17.95, 80) and got[4] == (0, 9.99, 100) and 5 not in got, got
 assert len(calls) == 1
+# küçük mağazaların bedavası: yalnızca Steam'de çok beğenilen görünür, ayarla hepsi gelir; indirimleri ve istek listesi etkilenmez
+s.offers = {"GOG": [O("Amator", "itch.io", 0., 3., "https://i/"), O("Sevilen", "Stove", 0., 25., "https://v/", rating=95, reviews=1386), O("Az yorumlu", "IndieGala", 0., 2., "https://i/", rating=100, reviews=11),
+    O("Epicten", "Epic Games", 0., 5., "https://e/"), O("Indirimli", "IndieGala", 5., 20., "https://i/"), O("Karma", "itch.io", 0., 20., "https://i/"), O("Karma", "Steam", 10., 20., "https://s/"),
+    O("Hediye", "Diğer", 0., 0., "https://d/", kind="dlc")]}
+s.rebuild(); me = s.me()
+assert names(ask(view="bedava")) == names(ask(view="takvim")) == ["Epicten", "Sevilen"] and app.Handler.status(None)["free"] == 2
+assert names(ask()) == ["Epicten", "Indirimli", "Karma", "Sevilen"] and next(g for g in ask()["games"] if g["title"] == "Karma")["price"] == 10
+assert "Hediye" in names(ask(view="bedava", dlc="1"))
+s.set_settings({"small": True}); me = s.me(); assert len(ask(view="bedava")["games"]) == 5 == app.Handler.status(None)["free"]
+s.set_settings({"small": False}); s.favs = {next(g["id"] for g in s.games if g["title"] == "Amator"): {"title": "Amator"}}; me = s.me()
+assert names(ask(view="istek")) == ["Amator"] and app.valid_setting("small", True) and not app.valid_setting("small", 1)
 print("magaza TAMAM")

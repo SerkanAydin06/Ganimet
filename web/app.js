@@ -534,12 +534,14 @@ async function settingsDialog() {
   const check = (key, title, text) => `<label class="opt"><span><b>${title}</b>${text ? `<small>${text}</small>` : ""}</span><input type="checkbox" role="switch" data-set="${key}" ${settings[key] ? "checked" : ""}></label>`;
   d.innerHTML = `${X}<div class="dbody"><h2 id="sTitle">Ayarlar</h2>
     <h3>Bildirimler</h3>
-    ${check("free", "Yeni bedava oyun çıkınca", "Steam, Epic, GOG gibi büyük mağazalar. Küçük mağazalar yalnızca listede görünür.")}
+    ${check("free", "Yeni bedava oyun çıkınca", "Steam, Epic, GOG gibi büyük mağazalar.")}
     ${check("wish", "İstek listemdeki oyun ucuzlayınca", "Hedef fiyat koyduysan o fiyata inince.")}
     <label class="opt"><span><b>Bedava oyun bitmeden hatırlat</b><small>Yalnızca almadıkların için. Bitiş saati belli değilse son gün haber verir.</small></span>
       <select data-set="remind">${Object.entries(REMIND).map(([v, t]) => `<option value="${v}" ${+v === settings.remind ? "selected" : ""}>${t}</option>`).join("")}</select></label>
     ${inWindow ? `<h3>Uygulama</h3>${check("inapp", "Mağazaları kendi uygulamasında aç", "Steam ve Epic sayfaları tarayıcı yerine Steam’de ve Epic Games Launcher’da açılır. Uygulama kurulu değilse tarayıcı açılır.")}` : ""}
     ${settings.autostart === null ? "" : `${check("autostart", "Windows ile birlikte başlat", "Saatin yanında açılır. Bildirimler için açık kalması gerekir.")}`}
+    <h3>Bedava oyunlar</h3>
+    ${check("small", "Küçük mağazaları da göster", "itch.io, IndieGala ve anahtar dağıtan siteler. Çoğu az bilinen, amatör oyunlar. Kapalıyken yalnızca Steam’de çok beğenilenler görünür.")}
     <h3>Listelerin</h3>
     <div class="opt files"><span><b>Başka bilgisayara taşı</b><small>İstek listen, hedef fiyatların, aldıkların ve bildirim ayarların. Steam hesabın dosyaya yazılmaz.</small></span>
       <div class="row"><button class="ghost" data-save>Dosyaya kaydet</button><button class="ghost" data-restore>Dosyadan yükle</button></div></div>
@@ -576,7 +578,8 @@ document.addEventListener("change", async e => {
   try {
     settings = await api("/api/settings", { method: "POST", body: JSON.stringify({ [key]: key === "remind" ? +e.target.value : e.target.checked }) });
     $("#setNote").textContent = "Kaydedildi.";
-    if (state.view === "takvim") load();
+    if (key === "small") { firstPage = ""; loadStage(); load(); poll(); }
+    else if (state.view === "takvim") load();
   } catch { await settingsDialog(); $("#setNote").textContent = "Kaydedilemedi. Yeniden dene."; }
 });
 

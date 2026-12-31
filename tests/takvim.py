@@ -15,6 +15,7 @@ def call(path, body=None, **h):
         with urllib.request.urlopen(r) as x: return x.status, json.loads(x.read())
     except urllib.error.HTTPError as e: return e.code, None
 titles = lambda v: {g["title"] for g in call("/api/games?view=" + v)[1]["games"]}
+s.settings["small"] = True
 put(F("Yakin", 2), F("Uzak", 30), F("Ufak", 2, "itch.io"), F("Tarihsiz"), F("Gelecek", 60, start=utc(20)), O("Ucuz", "Steam", 5., 10., "https://u/"))
 assert titles("takvim") == {"Yakin", "Uzak", "Ufak", "Tarihsiz", "Gelecek"}, titles("takvim")
 s.remind(); assert not T, "ilk taramadan once hatirlatma yok"
@@ -22,7 +23,7 @@ app.save("seen.json", []); s.remind(); assert T == [("Kaçırma: Yakin", "Epic G
 s.remind(); assert len(T) == 1
 ids = {g["title"]: g["id"] for g in s.games}; I = lambda t: [{"id": ids[t], "title": t}]
 # ayarlar
-assert call("/api/settings")[1] == {"free": True, "wish": True, "remind": 3, "epic": True, "inapp": True, "autostart": None}
+assert call("/api/settings")[1] == {"small": True, "free": True, "wish": True, "remind": 3, "epic": True, "inapp": True, "autostart": None}
 for bad in ({"remind": 5}, {"remind": True}, {"free": 1}, {"x": True}, [1], "a", None and 0): assert call("/api/settings", bad)[0] == 400 if bad is not None else True, bad
 assert call("/api/settings", {"remind": 24})[1]["remind"] == 24 and app.Store().settings["remind"] == 24
 assert call("/api/settings", {"free": True}, Origin="https://evil.example")[0] == 403

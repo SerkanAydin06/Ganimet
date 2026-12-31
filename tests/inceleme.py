@@ -22,8 +22,9 @@ sources.fetch = lambda url, retries=2: [
 got = {o["title"]: (o["store"], o["kind"]) for o in sources.gamerpower_free()}
 assert got == {"Anahtar": ("Steam anahtarı", "game"), "Hesap": ("Steam", "game"), "Stovelu": ("Stove", "game"), "Ek": ("Diğer", "dlc"),
                "Deneme Playtest": ("Steam anahtarı", "dlc"), "Erken": ("Steam anahtarı", "dlc"), "Gala": ("IndieGala", "game"), "Adsiz": ("Diğer", "game")}, got
-app.save("seen.json", []); s.offers = {"GamerPower": sources.gamerpower_free()}; s.rebuild(); s.announce()
+s.settings["small"] = True; app.save("seen.json", []); s.offers = {"GamerPower": sources.gamerpower_free()}; s.rebuild(); s.announce()
 assert sorted(t for t, _ in T) == ["Bedava: Gala", "Bedava: Hesap"], T       # anahtar ve küçük mağaza bildirilmez
+s.settings["small"] = False; T.clear(); app.save("seen.json", []); s.announce(); assert [t for t, _ in T] == ["Bedava: Hesap"], T     # varsayılan: IndieGala da bildirilmez
 # CheapShark ek paketi oyun saymaz; oyunu ek paket yapmaz
 g = put(O("Paket", "Epic Games", 5., 9., "https://c/", region="US", official=False), O("Paket", "Steam", 0., 9., "https://g/", pct=100, kind="dlc", official=False),
         O("Tek", "Epic Games", 5., 9., "https://c/", region="US", official=False))
