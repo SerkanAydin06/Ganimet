@@ -17,6 +17,7 @@ Steam, Epic Games, GOG ve diğer mağazalardaki bedava ve indirimli oyunları te
 - Fragman ve ekran görüntüleri, oyunun ayrıntılarında
 - Oyunun kayıtlı en düşük fiyatı (ABD mağazaları) ve hedef fiyata inince bildirim
 - Steam ve Epic sayfaları tarayıcı yerine kendi uygulamasında açılır (Ayarlar’dan kapatılabilir)
+- Ne oynasam?: kütüphanenden sana bir oyun önerir, önce hiç oynamadıkların gelir
 - Kütüphanem: Steam ve Epic’te sahip olduğun bütün oyunlar ve oynama sürelerin tek sayfada
 - Epic kütüphanendeki oyunları işaretleme: Epic Games Launcher’da giriş yapman yeterli, şifre istenmez
 - Bu bilgisayarda kurulu Epic ve Steam oyunlarını işaretleme (dosyalar yalnızca okunur, bir yere gönderilmez)

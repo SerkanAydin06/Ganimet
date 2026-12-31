@@ -31,7 +31,7 @@ def _read(path):
 
 
 def epic_library(folder=EPIC_LIBRARY):
-    """Epic Games Launcher'da açık hesabın kütüphanesi: [{title, img, dlc, mins}]; kayıt yoksa None.
+    """Epic Games Launcher'da açık hesabın kütüphanesi: [{title, img, dlc, mins, play}]; kayıt yoksa None.
     Giriş anahtarlarının durduğu klasöre bakılmaz."""
     try:
         files = [(f.stat().st_mtime, f) for f in folder.glob("*/library-cache.json")]
@@ -57,6 +57,9 @@ def epic_library(folder=EPIC_LIBRARY):
             app = i.get("appId") or {}
             seconds = times.get(app.get("appName"))
             row = {"title": i["title"], "img": "", "dlc": False, "mins": int(seconds // 60) if type(seconds) in (int, float) else 0}
+            code = [app.get(k) for k in ("namespaceId", "itemId", "appName")]
+            if all(isinstance(c, str) and re.fullmatch(r"[\w.-]+", c, re.A) for c in code):
+                row["play"] = ":".join(code)        # launcher oyunu bu adla başlatıyor
         except (KeyError, AttributeError, TypeError):
             continue
         try:        # kapak ve ek paket bilgisi ayrı dosyada; olmasa da oyun listelenir

@@ -70,6 +70,25 @@ def resolve(url):
     return url
 
 
+def play(store, code, ready):
+    """Oyunu mağazanın uygulamasında başlatır, kurulu değilse kurulum penceresini açar. Uygulama yoksa False."""
+    if store == "Steam" and re.fullmatch(r"\d+", code, re.A):
+        scheme, target = "steam", f"steam://{'rungameid' if ready else 'install'}/{code}"
+    elif store == "Epic Games" and re.fullmatch(r"[\w.-]+(:[\w.-]+){2}", code, re.A):
+        scheme = "com.epicgames.launcher"
+        target = f"{scheme}://apps/{code.replace(':', '%3A')}?action={'launch&silent=true' if ready else 'install'}"
+    else:
+        return False
+    if not installed(scheme):
+        return False
+    try:
+        with detached():
+            os.startfile(target)
+        return True
+    except OSError:
+        return False
+
+
 def open_link(url, in_app=True):
     """Sayfayı açar; mağazanın uygulamasında açıldıysa onun adını, tarayıcıda açıldıysa None döndürür."""
     if in_app:

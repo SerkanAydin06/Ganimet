@@ -312,7 +312,7 @@ function detail(id) {
     ${claimable(g) || !bestPrice(g) ? "" : '<div class="track"><p id="low" aria-live="polite">Fiyat geçmişine bakılıyor…</p><div id="target"></div></div>'}
     ${g.offers.some(o => o.region === "US") ? '<p class="note">ABD fiyatı yazan mağazalarda Türkiye fiyatı farklı olabilir. Ödemeden önce mağaza sayfasında kontrol et.</p>' : ""}
     ${cur === "TRY" ? '<p class="note">TL tutarları güncel kurla hesaplanır, vergi ve kart masrafı dahil değildir.</p>' : ""}
-    <div class="row">${claimable(g) ? `<button class="ghost" data-claim="${g.id}">Aldım, listeden kaldır</button>` : ""}</div></div>`;
+    <div class="row">${g.lib ? playButtons(g) : ""}${claimable(g) ? `<button class="ghost" data-claim="${g.id}">Aldım, listeden kaldır</button>` : ""}</div></div>`;
   if (!d.open) d.showModal();
   d.scrollTop = 0;
   drawTarget();
@@ -456,7 +456,7 @@ async function giftsPage() {
 
 // ---------------------------------------------------------------- kütüphanem
 const ROMAN = { ii: "2", iii: "3", iv: "4", v: "5", vi: "6", vii: "7", viii: "8", ix: "9" };
-const lib = { store: "", sort: "ad", max: 240 };
+const lib = { store: "", sort: "ad", max: 240, pool: [], pick: null, genre: "", seen: new Set() };
 const played = m => m >= 60 ? `${nf.format(Math.round(m / 60))} saat oynadın` : m ? `${m} dakika oynadın` : "Henüz oynamadın";
 const fold = s => s.toLocaleLowerCase("tr").normalize("NFKD").replace(/[^\p{L}\p{N}]/gu, "").replace(/ı/g, "i");
 function shelfCard(g) {
@@ -464,6 +464,41 @@ function shelfCard(g) {
   return `<article class="card"><div class="art">${picture(g, g.img)}</div>
     <div class="info"><h3><button data-open="${g.id}" title="${esc(g.title)}">${esc(g.title)}</button></h3>
     <p class="meta">${g.lib.map(esc).join(" · ")}</p><div class="price"><span class="${g.mins ? "" : "none"}">${played(g.mins)}</span></div></div></article>`;
+}
+// Oynat düğmeleri: kurulu olan mağaza varsa yalnızca o, yoksa her mağaza için kurma düğmesi.
+function playButtons(g, first = "cta") {
+  const all = inWindow ? Object.entries(g.play || {}) : [], ready = all.filter(([, p]) => p.ready);
+  return (ready.length ? ready.slice(0, 1) : all).map(([s, p], i) => `<button class="${i ? "ghost" : first}" data-play="${g.id}" data-from="${esc(s)}">${p.ready ? "Oyna" : `${esc(s.split(" ")[0])}’${s === "Steam" ? "den" : "ten"} kur`}</button>`).join("");
+}
+// ---- Ne oynasam? Önce hiç oynanmamışlar; iyi puanlılar daha sık çıkar, hepsi bitmeden aynısı gelmez.
+const inPool = () => lib.pool.filter(g => !lib.genre || g.genres.includes(lib.genre));
+function choose() {
+  const pool = inPool();
+  let left = pool.filter(g => !lib.seen.has(g.id));
+  if (!left.length) { pool.forEach(g => g !== lib.pick && lib.seen.delete(g.id)); left = pool.filter(g => !lib.seen.has(g.id)); }
+  if (!left.length) left = pool;
+  const fresh = left.filter(g => !g.mins), from = fresh.length ? fresh : left;
+  const weight = g => g.rating == null ? 1 : Math.max(.1, (g.rating - 45) / 25);
+  let r = Math.random() * from.reduce((n, g) => n + weight(g), 0);
+  lib.pick = from.find(g => (r -= weight(g)) < 0) || from[from.length - 1] || null;
+  if (lib.pick) lib.seen.add(lib.pick.id);
+}
+function drawPick() {
+  const box = $("#pick"), g = lib.pick;
+  if (!box) return;
+  box.hidden = !g; $("#suggest").hidden = !!g || !lib.pool.length;
+  if (!g) return box.innerHTML = "";
+  const count = {};
+  lib.pool.forEach(x => x.genres.forEach(t => count[t] = (count[t] || 0) + 1));
+  const plays = playButtons(g);
+  box.innerHTML = `<div class="lead">${picture(g, g.hero || g.img)}<div>
+      <div class="lineup"><b>${played(g.mins)}</b>${g.rating ? `<span>%${g.rating} olumlu</span>` : ""}<span>${g.lib.map(esc).join(" · ")}</span></div>
+      <h1 aria-live="polite">${esc(g.title)}</h1>
+      ${g.genres.length ? `<p>${g.genres.slice(0, 4).map(esc).join(", ")}</p>` : ""}
+      <div class="act">${plays}<button class="${plays ? "ghost" : "cta"}" data-pick>Başka öner</button>
+        <select id="pickGenre" aria-label="Tür"><option value="">Her tür</option>${Object.entries(count).sort((a, b) => a[0].localeCompare(b[0], "tr")).map(([t, n]) => `<option value="${esc(t)}" ${t === lib.genre ? "selected" : ""}>${esc(t)} (${n})</option>`).join("")}</select>
+        <button class="ghost" data-open="${g.id}">Ayrıntılar</button></div></div>
+      <button class="x" data-unpick aria-label="Öneriyi kapat" title="Kapat"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg></button></div>`;
 }
 async function libraryPage() {
   const all = await api("/api/library"), steam = status?.account, epic = status?.epic;
@@ -477,10 +512,13 @@ async function libraryPage() {
   const rows = games.filter(pick), extra = all.filter(g => g.dlc && pick(g)), both = games.filter(g => g.lib.length > 1).length;
   if (lib.sort === "cok") rows.sort((a, b) => b.mins - a.mins);
   if (lib.sort === "yok") rows.sort((a, b) => a.mins - b.mins);
+  all.forEach(g => known.set(g.id, g));
+  lib.pool = games.filter(g => !g.tool); lib.pick = lib.pool.find(g => g.id === lib.pick?.id) || null;
   const hours = Math.round(games.reduce((n, g) => n + g.mins, 0) / 60);
   const hint = !steam ? "Steam oyunların için Steam hesabını bağla." : !steam.hasKey ? "Steam oyunların için hesap penceresine Steam API anahtarını ekle." : !epic ? "Epic oyunların için Epic Games Launcher’a giriş yap." : "";
   return `<div class="top"><div><h1>Kütüphanem</h1><p>${both ? `${nf.format(both)} oyun iki mağazada da var.` : "Sahip olduğun oyunlar, hepsi bir arada."}</p></div>
-      <div class="won"><div><b>${nf.format(games.length)}</b>oyun</div><div><b>${nf.format(hours)}</b>saat oynadın</div></div></div>
+      <div class="won"><div><b>${nf.format(games.length)}</b>oyun</div><div><b>${nf.format(hours)}</b>saat oynadın</div><button class="cta" id="suggest" data-pick>Ne oynasam?</button></div></div>
+    <div id="pick" hidden></div>
     <div class="shelf"><div class="chips"><button data-lib="" aria-pressed="${!lib.store}">Hepsi</button>${Object.entries(stores).sort((a, b) => b[1] - a[1]).map(([s, n]) => `<button data-lib="${esc(s)}" aria-pressed="${s === lib.store}">${esc(s)} <small>${nf.format(n)}</small></button>`).join("")}</div>
       <label class="sort"><span>Sırala</span><select id="libSort">${[["ad", "Ada göre"], ["cok", "En çok oynanan"], ["yok", "En az oynanan"]].map(([v, t]) => `<option value="${v}" ${v === lib.sort ? "selected" : ""}>${t}</option>`).join("")}</select></label></div>
     ${hint ? `<p class="note hint">${hint} <button class="link" data-accounts>Hesapları aç</button></p>` : ""}
@@ -548,6 +586,12 @@ document.addEventListener("click", async e => {
     if (!ask) app ? snack(`${app} uygulamasında açılıyor.`, "", null, 4) : $("#snack span")?.textContent === "Açılıyor…" && ($("#snack").hidden = true);
   } catch { clearTimeout(wait); snack("Sayfa açılamadı. Yeniden dene."); }
 });
+async function play(id, store) {
+  try {
+    const { ok } = await api("/api/play", { method: "POST", body: JSON.stringify({ id, store }) });
+    snack(ok ? `${store} uygulamasında açılıyor.` : `${store} uygulaması bu bilgisayarda bulunamadı.`, "", null, 4);
+  } catch { snack("Oyun açılamadı. Yeniden dene."); }
+}
 // Mağazaya gidip dönünce tek dokunuşla işaretlensin.
 document.addEventListener("click", e => {
   const id = e.target.closest("a[data-ask]")?.dataset.ask, g = known.get(id);
@@ -738,6 +782,9 @@ document.addEventListener("click", e => {
   else if ("snack" in d) { $("#snack").hidden = true; if (d.snack) snackDo?.(); }
   else if ("lib" in d) { lib.store = d.lib; load().then(() => $(`[data-lib="${CSS.escape(lib.store)}"]`)?.focus()); }
   else if ("libmore" in d) { lib.max = Infinity; load(); }
+  else if ("pick" in d) { const first = !lib.pick; choose(); drawPick(); $("#pick [data-pick]")?.focus({ preventScroll: true }); if (first) $("#pick").scrollIntoView({ block: "nearest" }); }
+  else if ("unpick" in d) { lib.pick = null; lib.genre = ""; drawPick(); $("#suggest").focus(); }
+  else if (d.play) play(d.play, d.from);
   else if ("accounts" in d) accountDialog();
   else if ("shops" in d) { const q = state.q; setView("hepsi"); state.q = $("#q").value = q; drawStage(); update(); }
   else if ("gift" in d) { giftKind = d.gift; load().then(() => $(`[data-gift="${giftKind}"]`)?.focus()); }
@@ -769,6 +816,12 @@ $("#detail").addEventListener("close", () => {
   $("#detail video")?.pause(); $("#detail video")?.remove();      // pencere kapanınca ses sürmesin
   const b = $(`.card [data-open="${open}"]`); b?.focus({ preventScroll: true }); });
 $("#dlc").addEventListener("change", e => { state.dlc = e.target.checked; drawControls(); load(); });
+$("#page").addEventListener("change", e => {
+  if (e.target.id !== "pickGenre") return;
+  lib.genre = e.target.value;
+  if (!inPool().includes(lib.pick)) choose();
+  drawPick(); $("#pickGenre").focus();
+});
 $("#page").addEventListener("change", e => { if (e.target.id === "libSort") { lib.sort = e.target.value; load().then(() => $("#libSort")?.focus()); } });
 $("#hideowned").addEventListener("change", e => { state.hideowned = e.target.checked; drawControls(); load(); });
 $("#sort").addEventListener("change", e => { state.sort = e.target.value; load(); });

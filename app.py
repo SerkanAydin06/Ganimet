@@ -22,7 +22,7 @@ import account
 import library
 import sources
 
-VERSION = "1.17.0"
+VERSION = "1.18.0"
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
 # Paketlenmiş uygulama verisini kullanıcı klasöründe tutar; güncelleme silmesin.
@@ -419,6 +419,7 @@ class Store:
         steam = [r for r in self.account.get("games", ()) if r["title"]]
         with self.lock:
             games, me = self.games, self.me()
+        ready = {*map(str, self.installed[0])}, {norm(t) for t in self.installed[1]}
         by_id, by_app = {g["id"]: g for g in games}, {g["appid"]: g for g in games if g["appid"]}
         out = {}
         for store, r in [*(("Steam", r) for r in steam), *(("Epic Games", r) for r in epic)]:
@@ -432,10 +433,17 @@ class Store:
                          "thumb": header or r.get("img") or "", "hero": a.get("hero") or r.get("img") or header, "img2": a.get("img2") or "",
                          "hero2": a.get("hero2") or "", "rating": None, "reviews": 0, "year": None, "genres": [], "desc": "", "tr": a.get("tr"),
                          "offers": [], "price": 0, "base": 0, "pct": 0, "free": False, "soon": False, "upcoming": False, "score": 0}
-                row = out[key] = {**me.mark(by_app.get(appid) or by_id.get(gid) or blank), "title": r["title"], "owned": True, "lib": [], "mins": 0, "dlc": bool(r.get("dlc"))}
+                row = out[key] = {**me.mark(by_app.get(appid) or by_id.get(gid) or blank), "title": r["title"], "owned": True, "lib": [], "mins": 0, "dlc": bool(r.get("dlc")), "play": {}, "tool": bool(a.get("tool"))}
+                if a.get("genres") and not row["genres"]:
+                    row["genres"] = a["genres"]
+                if a.get("rating") is not None and row["rating"] is None:
+                    row["rating"], row["reviews"] = a["rating"], a["reviews"]
             if store not in row["lib"]:
                 row["lib"].append(store)
                 row["mins"] += r.get("mins", 0)
+                code = str(r["appid"]) if store == "Steam" else r.get("play")
+                if code:
+                    row["play"][store] = {"code": code, "ready": code in ready[0] if store == "Steam" else key in ready[1]}
             row["dlc"] = row["dlc"] and bool(r.get("dlc"))
         return sorted(out.values(), key=lambda g: norm(g["title"]))
 
@@ -595,9 +603,11 @@ class Store:
 
     def fetch_assets(self):
         old = time.time() - ASSET_KEEP
-        have = lambda a: "img2" in a and a.get("at", 0) >= old      # img2: 1.9 öncesindeki kayıtlar küçük kapaklı
-        keys = ({sources.asset_key(g["appid"], g["thumb"]) for g in self.games} | {str(i) for i in self.account.get("owned", ())}) - {""}
-        missing = {k for k in keys if not have(self.assets.get(k, {}))}
+        mine = {str(i) for i in self.account.get("owned", ())}
+        # img2: 1.9 öncesindeki kayıtlar küçük kapaklı. genres: kütüphanedekilerin türü ve puanı 1.18'le geldi
+        have = lambda k, a: "img2" in a and a.get("at", 0) >= old and (k not in mine or "genres" in a)
+        keys = ({sources.asset_key(g["appid"], g["thumb"]) for g in self.games} | mine) - {""}
+        missing = {k for k in keys if not have(k, self.assets.get(k, {}))}
         if missing:
             found = sources.steam_assets(missing)
             found = {k: a if "img" in a else {**self.assets.get(k, {}), **a} for k, a in found.items()}     # mağazadan kalkan oyunun eski kapağı dursun
@@ -973,6 +983,15 @@ class Handler(BaseHTTPRequestHandler):
             if not re.fullmatch(r"https://[^\s\"<>\\^`{|}]+", url):
                 return self.send(400, {"error": "geçersiz adres"})
             return self.send(200, {"app": HOOKS["open"](url, STORE.settings["inapp"])})
+        if self.path == "/api/play" and "play" in HOOKS:      # başlatma adresi sayfadan değil, kütüphaneden gelir
+            size = self.headers.get("Content-Length", "0")
+            try:
+                body = json.loads(self.rfile.read(min(int(size), 1000)))
+                game = next(g for g in STORE.shelf() if g["id"] == body["id"])
+                p = game["play"][body["store"]]
+            except (ValueError, KeyError, TypeError, StopIteration):
+                return self.send(400, {"error": "geçersiz istek"})
+            return self.send(200, {"ok": HOOKS["play"](body["store"], p["code"], p["ready"])})
         if self.path == "/api/show" and "show" in HOOKS:
             HOOKS["show"]()
             return self.send(200, {"ok": True})

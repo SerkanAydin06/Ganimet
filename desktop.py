@@ -92,6 +92,7 @@ class Desktop:
         self.window.events.shown += lambda: self.paint(self.prefs.get("theme", "dark"))
         app.HOOKS["show"], app.HOOKS["quit"] = self.show, self.quit
         app.HOOKS["update"], app.HOOKS["open"] = self.update, opener.open_link
+        app.HOOKS["play"] = opener.play
         self.check = threading.Event()
         if FROZEN:
             app.HOOKS["check"] = self.request_check
