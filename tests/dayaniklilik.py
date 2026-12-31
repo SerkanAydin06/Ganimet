@@ -28,6 +28,23 @@ t = D / "Ganimet"; t.mkdir(); (t / "eski.txt").write_text("1")
 try: kurulum.swap(D / "yok", t); raise SystemExit("hata beklenirdi")
 except OSError: assert (t / "eski.txt").exists()
 y = D / "Ganimet.yeni"; y.mkdir(); (y / "yeni.txt").write_text("1"); kurulum.swap(y, t); assert (t / "yeni.txt").exists()
+# önceki yedeğin bir dosyasını başka program tutuyorsa güncelleme yine kurulur, kilit kalkınca yedekler silinir
+import ctypes, opener, update
+g = D / "kilit" / "Ganimet"; new = D / "kilit" / "new"; stuck = g.with_name("Ganimet.eski")
+for d, text in ((g, "eski"), (new, "yeni"), (stuck, "cok eski")): d.mkdir(parents=True); (d / "Ganimet.exe").write_text(text)
+runs = []; update.spawn = lambda exe, *a: runs.append((exe, a)); exe, sys.executable = sys.executable, str(new / "Ganimet.exe")
+with open(stuck / "Ganimet.exe", "rb"): update.apply(g, 0, True)
+assert (g / "Ganimet.exe").read_text() == "yeni" and (g.with_name("Ganimet.eski1") / "Ganimet.exe").read_text() == "eski" and runs == [(g / "Ganimet.exe", ("--hidden",))]
+sys.executable, update.WORK = str(g / "Ganimet.exe"), D / "kilit" / "yok"; update.cleanup(); assert [x.name for x in g.parent.iterdir() if "eski" in x.name] == []
+sys.executable = exe; stuck.mkdir(); (stuck / "a").write_text("1"); new.rename(g.with_name("Ganimet.yeni"))
+with open(stuck / "a", "rb"): kurulum.swap(g.with_name("Ganimet.yeni"), g)
+assert (g / "Ganimet.exe").exists() and stuck.exists()
+# açılan programa Ganimet'in DLL klasörü miras kalmaz, sonra geri gelir
+k, seen = ctypes.windll.kernel32, []
+def where(): b = ctypes.create_unicode_buffer(999); k.GetDllDirectoryW(999, b); return b.value
+k.SetDllDirectoryW(str(D)); opener.webbrowser.open = opener.os.startfile = lambda u: seen.append(where()); opener.installed = lambda s: True
+opener.open_link("https://store.steampowered.com/app/1"); opener.open_link("https://a.example/"); assert seen == ["", ""] and where() == str(D), seen
+k.SetDllDirectoryW(None)
 # tarama sürerken kapanış beklemez
 code = "import sys,threading,time; sys.path.insert(0,sys.argv[1]); import app\nfrom concurrent.futures import ThreadPoolExecutor as E\ndef f():\n  with E(2) as x: list(x.map(time.sleep,[30,30]))\nthreading.Thread(target=f,daemon=True).start(); time.sleep(.3); app.leave()"
 t0 = time.time(); assert subprocess.run([sys.executable, "-B", "-c", code, sys.argv[1]], timeout=25).returncode == 0 and time.time() - t0 < 20

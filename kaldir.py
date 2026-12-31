@@ -23,7 +23,8 @@ foreach ($folder in 'Desktop', 'Programs') {
 # Çalışan exe kendini silemez: bu betik kapanmasını bekler. Klasörde yalnızca Ganimet'in kendi dosyaları silinir.
 FILES = r"""
 Wait-Process -Id $env:GANIMET_PID -Timeout 30 -ErrorAction SilentlyContinue
-$paths = @((Join-Path $env:GANIMET_DIR 'Ganimet.exe'), (Join-Path $env:GANIMET_DIR '_internal'), "$env:GANIMET_DIR.eski")
+$paths = @((Join-Path $env:GANIMET_DIR 'Ganimet.exe'), (Join-Path $env:GANIMET_DIR '_internal'))
+$paths += @(Get-ChildItem -LiteralPath (Split-Path $env:GANIMET_DIR) -Directory -Filter "$(Split-Path $env:GANIMET_DIR -Leaf).eski*" | ForEach-Object { $_.FullName })
 if ($env:GANIMET_DATA) { $paths += $env:GANIMET_DATA }
 foreach ($try in 1..100) {
   $left = @($paths | Where-Object { Test-Path -LiteralPath $_ })

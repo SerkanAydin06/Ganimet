@@ -18,6 +18,7 @@ import zipfile
 from pathlib import Path
 
 import app
+import opener
 import sources
 
 REPO = "SerkanAydin06/Ganimet"
@@ -102,8 +103,9 @@ def fetch():
 
 def spawn(exe, *args):
     env = {**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"}
-    subprocess.Popen([str(exe), *args], cwd=app.DATA, env=env, close_fds=True,
-                     creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
+    with opener.detached():
+        subprocess.Popen([str(exe), *args], cwd=app.DATA, env=env, close_fds=True,
+                         creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
 
 
 def begin(hidden):
@@ -125,10 +127,19 @@ def patiently(fn, seconds=20):
             time.sleep(0.5)
 
 
+def spare(target):
+    """Yedek için boş bir ad. Önceki yedek kilitli kaldıysa sıradaki ad kullanılır, güncelleme ona takılmaz."""
+    for i in range(100):
+        backup = target.with_name(f"{target.name}.eski{i or ''}")
+        shutil.rmtree(backup, ignore_errors=True)
+        if not backup.exists():
+            return backup
+    raise OSError("eski sürümün yedekleri silinemiyor")
+
+
 def apply(target, pid, hidden):
     """Yeni exe içinde çalışır: eski sürümü yedekler, yenisini koyar, olmazsa geri alır."""
     target, source = Path(target), Path(sys.executable).parent
-    backup = target.with_name(target.name + ".eski")
     kernel = ctypes.windll.kernel32
     kernel.OpenProcess.restype = ctypes.c_void_p
     proc = kernel.OpenProcess(0x00100000, False, int(pid))      # SYNCHRONIZE
@@ -136,7 +147,7 @@ def apply(target, pid, hidden):
         kernel.WaitForSingleObject(ctypes.c_void_p(proc), 30000)
         kernel.CloseHandle(ctypes.c_void_p(proc))
     try:
-        shutil.rmtree(backup, ignore_errors=True)
+        backup = spare(target)
         patiently(lambda: target.rename(backup))
         try:
             shutil.copytree(source, target)
@@ -155,6 +166,6 @@ def cleanup():
     if staged():
         return
     here = Path(sys.executable).parent
-    for old in (here.with_name(here.name + ".eski"), WORK):
+    for old in (*here.parent.glob(here.name + ".eski*"), WORK):
         if old.exists():
             shutil.rmtree(old, ignore_errors=True)

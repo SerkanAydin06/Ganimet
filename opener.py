@@ -1,6 +1,9 @@
 """Mağaza sayfalarını tarayıcı yerine mağazanın kendi uygulamasında açar; uygulama yoksa tarayıcıda."""
+import contextlib
+import ctypes
 import os
 import re
+import threading
 import urllib.error
 import urllib.request
 import webbrowser
@@ -18,6 +21,27 @@ APPS = (
     ("Epic Games", "com.epicgames.launcher", re.compile(r"https://store\.epicgames\.com/(?:[a-z]{2}(?:-[A-Za-z]{2,4})?/)?p/([a-z0-9-]+)(?:[/?#].*)?"),
      lambda m: f"com.epicgames.launcher://store/p/{m[1]}"),
 )
+
+
+LAUNCH = threading.Lock()
+
+
+@contextlib.contextmanager
+def detached():
+    """Açılan program Ganimet'in klasöründeki DLL'leri kullanmasın: Epic açık kaldıkça o dosyalar kilitleniyor, güncelleme takılıyordu."""
+    kernel, old = ctypes.windll.kernel32, ctypes.create_unicode_buffer(32768)
+    with LAUNCH:
+        kernel.GetDllDirectoryW(len(old), old)
+        kernel.SetDllDirectoryW(None)
+        try:
+            yield
+        finally:
+            kernel.SetDllDirectoryW(old.value or None)
+
+
+def browse(url):
+    with detached():
+        webbrowser.open(url)
 
 
 def installed(scheme):
@@ -54,9 +78,10 @@ def open_link(url, in_app=True):
             m = pattern.fullmatch(target)
             if m and installed(scheme):
                 try:
-                    os.startfile(address(m))
+                    with detached():
+                        os.startfile(address(m))
                     return name
                 except OSError:
                     break
-    webbrowser.open(url)
+    browse(url)
     return None

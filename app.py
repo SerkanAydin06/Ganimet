@@ -22,7 +22,7 @@ import account
 import library
 import sources
 
-VERSION = "1.16.0"
+VERSION = "1.16.1"
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
 # Paketlenmiş uygulama verisini kullanıcı klasöründe tutar; güncelleme silmesin.

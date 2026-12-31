@@ -6,7 +6,6 @@ import sys
 import threading
 import time
 import urllib.request
-import webbrowser
 import winreg
 
 import app
@@ -231,7 +230,7 @@ class Bridge:
         app.save("window.json", self._desktop.prefs)
 
     def login(self):
-        webbrowser.open(ADDRESS + "/auth/steam")     # şifre, adresi görünen gerçek tarayıcıda girilsin
+        opener.browse(ADDRESS + "/auth/steam")     # şifre, adresi görünen gerçek tarayıcıda girilsin
 
     def save_backup(self):
         """Listeleri kullanıcının seçtiği dosyaya yazar; vazgeçerse False."""

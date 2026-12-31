@@ -38,12 +38,20 @@ def patiently(fn, seconds=15):
             time.sleep(0.5)
 
 
+def spare(target):
+    """Yedek için boş bir ad; önceki yedek kilitli kaldıysa sıradaki."""
+    for i in range(100):
+        old = target.with_name(f"{target.name}.eski{i or ''}")
+        shutil.rmtree(old, ignore_errors=True)
+        if not old.exists():
+            return old
+    raise OSError("eski sürümün yedekleri silinemiyor")
+
+
 def swap(staging, target):
     """Yeni klasörü yerine koyar; olmazsa eskisini geri getirir."""
-    old = target.with_name("Ganimet.eski")
-    had = target.exists()
+    old, had = spare(target), target.exists()
     if had:
-        shutil.rmtree(old, ignore_errors=True)
         patiently(lambda: target.rename(old))
     try:
         patiently(lambda: staging.rename(target))
