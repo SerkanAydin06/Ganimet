@@ -22,7 +22,7 @@ import account
 import library
 import sources
 
-VERSION = "1.16.1"
+VERSION = "1.17.0"
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
 # Paketlenmiş uygulama verisini kullanıcı klasöründe tutar; güncelleme silmesin.
@@ -42,12 +42,14 @@ SOURCES = {     # ad: (fonksiyon, yenileme aralığı)
 STEAM = [f"Steam {i + 1}" for i in range(sources.STEAM_PARTS)]
 for i, name in enumerate(STEAM):
     SOURCES[name] = (functools.partial(sources.steam_deals, i), DEALS_EVERY)
+F2P = "Ücretsiz oyunlar"
+SOURCES[F2P] = (sources.free_to_play, 24 * 3600)
 SHOPS = list(sources.CHEAPSHARK_STORES.values())
 LOUD = {"Steam", "GOG", *SHOPS}     # bedavaları bildirilen mağazalar; ötekiler (itch.io, anahtar siteleri...) yalnızca listede görünür
 for sid, name in sources.CHEAPSHARK_STORES.items():
     SOURCES[name] = (functools.partial(sources.cheapshark_deals, sid), DEALS_EVERY)
 # İstek sınırı olan servisler: her seferinde bir parça, aralarında en az bu kadar saniye.
-QUEUES = [(STEAM, 5 * 60), (SHOPS, 50)]
+QUEUES = [([*STEAM, F2P], 5 * 60), (SHOPS, 50)]
 WISHLIST = "İstek listesi"
 SOURCES[WISHLIST] = (lambda: STORE.sync_account(), 3600)
 HEARTS = "Kalpler"      # kalple eklenen oyunların güncel Steam fiyatı
@@ -217,7 +219,7 @@ def group_offers(offers, assets):
         # Aynı mağaza iki kaynaktan geldiyse ucuz olan kalır; eşitlikte resmi kaynak.
         if not old or o["price"] < old["price"]:
             g["offers"][o["store"]] = {k: o[k] for k in
-                                       ("store", "price", "base", "pct", "url", "end", "endExact", "start", "region")}
+                                       ("store", "price", "base", "pct", "url", "end", "endExact", "start", "region")} | ({"f2p": True} if o.get("f2p") else {})
         elif not old["base"] and o["base"]:
             old["base"] = o["base"]
     out = []
@@ -738,6 +740,8 @@ def visible(games, view, me, now):
         rows = ((g, [o for o in g["offers"] if free_now(o, now) or pending(o, now)]) for g in games if (g["free"] or g["upcoming"]) and not me.claimed(g))
     elif view == "hediye":      # anahtarlar, oyun içi hediyeler ve deneme sürümleri
         rows = ((g, [o for o in g["offers"] if free_now(o, now)]) for g in games if (g["gift"] or g["kind"] == "dlc") and not me.claimed(g))
+    elif view == "ucretsiz":    # kampanya değil, her zaman ücretsiz
+        rows = ((g, [o for o in g["offers"] if o.get("f2p")]) for g in games)
     elif view == "bedava":
         rows = ((g, [o for o in g["offers"] if free_now(o, now)]) for g in games if g["free"] and not me.claimed(g))
     else:
@@ -777,6 +781,8 @@ def query(games, p, me=None):
         rows = [(g, [o for o in hits if o["store"] in stores]) for g, hits in rows]
     rows = [focus(g, hits, now) for g, hits in rows if hits]
     rows.sort(key=SORTS.get(p.get("sort"), SORTS["onerilen"]))
+    if view == "ucretsiz" and p.get("sort", "onerilen") == "onerilen":      # Epic'in büyükleri puansız geliyor, en sona düşmesinler
+        rows.sort(key=lambda g: -max(g["score"], 0.29 if g["offers"][0]["store"] == "Epic Games" else 0))
     if view == "hediye":
         rows.sort(key=lambda g: -g["at"])
     if view == "istek":
@@ -1007,6 +1013,7 @@ class Handler(BaseHTTPRequestHandler):
             "rev": STORE.rev, "updated": max(STORE.updated.values(), default=None),
             "wish": query(STORE.games, {"view": "istek"}, me)["total"], "anyOwned": bool(me.own or me.titles or me.claims), "claims": len(me.claims), "library": sum(not g["dlc"] for g in STORE.shelf()),
             "total": len(live), "free": sum(g["kind"] == "game" for g, _ in visible(games, "bedava", me, now)),
+            "f2p": len(visible(games, "ucretsiz", me, now)),
             "gifts": len(visible(games, "hediye", me, now)),
             "soon": sum(g["upcoming"] for g in STORE.games),
             "genres": sorted(genres, key=genres.get, reverse=True),

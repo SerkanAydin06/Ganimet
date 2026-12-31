@@ -5,6 +5,7 @@ Steam, Epic Games, GOG ve diğer mağazalardaki bedava ve indirimli oyunları te
 ## Özellikler
 
 - Bedava oyun takvimi: hangi oyun ne zaman bitiyor, sırada ne var
+- Her zaman ücretsiz oyunlar: Counter-Strike 2, Dota 2, Fortnite gibi, yalnızca çok oynanan ya da sevilenler
 - Hediyeler: Steam anahtarları, oyun içi hediyeler, deneme sürümleri, indirim kodu ve kart kampanyası sayfaları
 - “Aldım” işareti: aldığın oyunlar listeden kalkar, toplam değeri görünür
 - Almadığın bedava oyunlar bitmeden hatırlatma

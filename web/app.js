@@ -190,6 +190,7 @@ function drawEmpty(r) {
     else message("İstek listende indirim yok", `${nf.format(a.wishlist)} oyunu takip ediyoruz. Biri indirime girince bildirim gelir.`);
   } else if (!r.total) {
     if (status?.busy.length && !filtered()) message("Mağazalar taranıyor", "İlk tarama bir iki dakika sürer. Oyunlar geldikçe burada görünecek.");
+    else if (state.view === "ucretsiz" && !filtered() && !state.hideowned) message("Liste hazırlanıyor", "Ücretsiz oyunlar birkaç dakika içinde burada olacak.");
     else if (state.view === "bedava" && !filtered() && !state.hideowned && status?.claims) message("Hepsini aldın", "Yeni bir bedava oyun çıkınca bildirim gelir.");
     else if (state.hideowned && !filtered()) message("Hepsi zaten sende var", "Sahip olduklarını da görmek için Göster menüsündeki seçeneği kapat.");
     else if (state.view === "bedava" && state.stores.size === 1 && !(state.pct || state.max || state.rating || state.genre || state.tr || state.q)) message(`${[...state.stores][0]} şu an bedava oyun vermiyor`, "Yeni bir bedava oyun çıkınca burada görünür.");
@@ -223,6 +224,7 @@ function drawStores(counts) {
     .map(([s, n]) => `<button data-store="${esc(s)}" aria-pressed="${state.stores.has(s)}">${esc(s)}<span>${nf.format(n)}</span></button>`).join("");
 }
 function drawControls() {
+  $$("[data-drop=pct], [data-drop=max]").forEach(b => b.closest(".drop").hidden = state.view === "ucretsiz");
   $$("[data-view]").forEach(b => b.setAttribute("aria-pressed", b.dataset.view === state.view));
   $$("[data-cur]").forEach(b => b.setAttribute("aria-pressed", b.dataset.cur === cur));
   $$("[data-filter]").forEach(box => $$("button", box).forEach(b =>
@@ -489,6 +491,7 @@ async function libraryPage() {
 }
 function setView(v) {
   if ((v === "kutuphane") !== (state.view === "kutuphane")) { state.q = $("#q").value = ""; }      // kütüphane araması mağazalara taşınmasın
+  if (v === "ucretsiz") { state.pct = state.max = ""; }       // fiyat ve indirim burada anlamsız, düğmeleri de görünmez
   state.view = v; lib.max = 240;
   $("#q").placeholder = v === "kutuphane" ? "Kütüphanende ara" : "Bütün mağazalarda oyun ara";
 }
@@ -627,7 +630,7 @@ async function poll() {
     $("#update").hidden = !status.update;
     if (!status.update) $("#update").disabled = false;
     if (!$("#update").disabled) $("#update").textContent = `Güncelle (${status.update})`;
-    const n = { istek: status.wish || "", hepsi: status.total, bedava: status.free, takvim: "", hediye: status.gifts || "", kutuphane: status.library || "", alinan: status.claims || "" };
+    const n = { istek: status.wish || "", hepsi: status.total, bedava: status.free, ucretsiz: status.f2p || "", takvim: "", hediye: status.gifts || "", kutuphane: status.library || "", alinan: status.claims || "" };
     for (const k in n) $(`[data-view=${k}] b`).textContent = n[k] === "" ? "" : nf.format(n[k]);
     if (genres !== (genres = status.genres.join())) $("#genres").innerHTML = '<button data-v="">Hepsi</button>' + status.genres.map(x => `<button data-v="${esc(x)}">${esc(x)}</button>`).join("");
     drawControls();

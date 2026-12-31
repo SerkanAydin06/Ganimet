@@ -166,6 +166,48 @@ def steam_free():
     return [o for o in games + [e for e in every if e["appid"] not in ids] if o["price"] == 0 and o["pct"] == 100]
 
 
+# ---------------------------------------------------------------- Her zaman ücretsiz oyunlar
+
+F2P_PAGES = 12
+# Steam'de olmayan ya da artık verilmeyen büyükler. Epic ücretsiz oyunlarının listesini dışarıya vermiyor.
+EPIC_F2P = (
+    ("Fortnite", "fortnite", "offer/fn/FNBR_0308_Winterfest_2026_FN_Logo_EGS_Launcher_Blade_2560x1440_2560x1440-993d6472adf145a990272bdc6cdfd709", ["Nişancı", "Çok oyunculu", "Hayatta kalma"], 1),
+    ("VALORANT", "valorant", "offer/cbd5b3d310a54b12bf3fe8c41994174f/EGS_VALORANT_RiotGames_S1_2560x1440-3f7a97d6442c4dd8bab8544872738fc0", ["Nişancı", "Çok oyunculu"], 2),
+    ("League of Legends", "league-of-legends", "offer/24b9b5e323bc40eea252a10cdd3b2f10/EGS_LeagueofLegends_RiotGames_S1_2560x1440-47eb328eac5ddd63ebd096ded7d0d5ab", ["Strateji", "Çok oyunculu"], 2),
+    ("Rocket League", "rocket-league", "offer/9773aa1aa54f4f7b80e44bef04986cea/EGS_RocketLeague_PsyonixLLC_S1_2560x1440-05a60a70d3064b3588329d8807eadf1f", ["Spor", "Yarış", "Çok oyunculu"], 1),
+    ("Genshin Impact", "genshin-impact", "spt-assets/99dc46c68ea14324964a856d18dcac5b/genshin-impact-x3k0y.jpg", ["RYO", "Macera", "Açık dünya"], 1),
+    ("Fall Guys", "fall-guys", "offer/50118b7f954e450f8823df1614b24e80/FGSS04_KeyArt_OfferImageLandscape_2560x1440_2560x1440-89c8edd4ffe307f5d760f286a28c3404", ["Platform", "Çok oyunculu"], None),
+    ("Honkai: Star Rail", "honkai-star-rail", "spt-assets/6f3979ff608f42e286c83507a69b27f5/honkai-star-rail-1wjbg.jpg", ["RYO"], None),
+)
+
+
+def free_to_play():
+    """Kampanya olmadan ücretsiz oynananlar. Steam'de on binlercesi var: yalnızca çok oynanan ya da sevilenler alınır."""
+    def page(i):
+        time.sleep(0.5)
+        return _steam_rows(_steam_search({"start": i * 100, "count": 100, "maxprice": "free", "category1": 998, "specials": ""}, 0)["results_html"])
+
+    with ThreadPoolExecutor(2) as ex:
+        rows = [o for r in ex.map(page, range(F2P_PAGES)) for o in r]
+    # Fiyatı yazanlar da ücretsiz: Steam yanlarında satılan paketi gösteriyor (Counter-Strike 2 gibi). İndirimdekiler ise ücretli oyun.
+    out = {o["appid"]: o for o in rows if not o["pct"]
+           and (o["reviews"] >= 20000 or o["reviews"] >= 500 and (o["rating"] or 0) >= 70)}
+    if not out:
+        raise ValueError("Steam ücretsiz oyun listesi boş geldi")
+    try:
+        gog = _gog_products(fetch(_gog_url({"order": "desc:trending", "price": "between:0,0", "productType": "in:game"}))["products"])
+        gog = [o for o in gog if not o["price"] and not o["base"] and o["reviews"] >= 50 and (o["rating"] or 0) >= 70 and not re.search(r"\bdemo\b", o["title"], re.I)]
+    except Exception as e:
+        skipped("GOG ücretsiz oyunlar", e)
+        gog = []
+    epic = [offer(title, "Epic Games", 0.0, 0.0, f"https://store.epicgames.com/tr/p/{slug}", img=f"https://cdn1.epicgames.com/{img}?w=640&resize=1",
+                  hero=f"https://cdn1.epicgames.com/{img}", genres=genres, tr=tr) for title, slug, img, genres, tr in EPIC_F2P]
+    rows = [*out.values(), *gog, *epic]
+    for o in rows:
+        o.update(price=0.0, base=0.0, pct=0, f2p=True)
+    return rows
+
+
 PACK = re.compile(r"/steam/subs/(\d+)/")
 
 
