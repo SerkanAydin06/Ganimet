@@ -12,6 +12,7 @@ import sources
 GO_BETWEEN = re.compile(r"https://www\.gamerpower\.com/open/[\w-]+/?")
 # Adres parçaları kalıptan geçmeden uygulamaya verilmez; dışarıdan gelen metin komuta karışamaz.
 APPS = (
+    ("Steam", "steam", re.compile(r"https://store\.steampowered\.com/account/registerkey/?"), lambda m: "steam://open/activateproduct"),
     ("Steam", "steam", re.compile(r"https://store\.steampowered\.com/(app|sub|bundle)/(\d+)(?:[/?#].*)?"),
      lambda m: f"steam://openurl/https://store.steampowered.com/{m[1]}/{m[2]}/"),
     ("Epic Games", "com.epicgames.launcher", re.compile(r"https://store\.epicgames\.com/(?:[a-z]{2}(?:-[A-Za-z]{2,4})?/)?p/([a-z0-9-]+)(?:[/?#].*)?"),

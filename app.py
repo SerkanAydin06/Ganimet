@@ -22,7 +22,7 @@ import account
 import library
 import sources
 
-VERSION = "1.15.0"
+VERSION = "1.16.0"
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
 # Paketlenmiş uygulama verisini kullanıcı klasöründe tutar; güncelleme silmesin.
@@ -199,10 +199,11 @@ def group_offers(offers, assets):
             g = groups[key] = {
                 "id": hashlib.sha1(key.encode()).hexdigest()[:12], "title": o["title"], "kind": o["kind"],
                 "appid": None, "img": "", "thumb": "", "hero": "", "rating": None, "reviews": 0,
-                "year": None, "genres": [], "desc": "", "tr": None, "offers": {},
+                "year": None, "genres": [], "desc": "", "tr": None, "gift": "", "at": 0, "offers": {},
             }
         for f in ("appid", "hero", "year", "genres", "desc"):
             g[f] = g[f] or o[f]
+        g["gift"], g["at"] = g["gift"] or o.get("gift", ""), g["at"] or o.get("at", 0)
         if o["kind"] == "game" and o["region"] != "US":
             g["kind"] = "game"
         if o.get("tr") is not None:     # bir mağazada Türkçe olması yeter
@@ -735,11 +736,13 @@ def visible(games, view, me, now):
         rows = ((g, [o for o in g["offers"] if pending(o, now)]) for g in games if g["upcoming"])
     elif view == "takvim":      # şu an bedava olanlar ve duyurulmuş olanlar
         rows = ((g, [o for o in g["offers"] if free_now(o, now) or pending(o, now)]) for g in games if (g["free"] or g["upcoming"]) and not me.claimed(g))
+    elif view == "hediye":      # anahtarlar, oyun içi hediyeler ve deneme sürümleri
+        rows = ((g, [o for o in g["offers"] if free_now(o, now)]) for g in games if (g["gift"] or g["kind"] == "dlc") and not me.claimed(g))
     elif view == "bedava":
         rows = ((g, [o for o in g["offers"] if free_now(o, now)]) for g in games if g["free"] and not me.claimed(g))
     else:
         rows = ((g, [o for o in g["offers"] if o["pct"] > 0 and not pending(o, now)]) for g in games if not (g["free"] and me.claimed(g)))
-    if view != "istek":
+    if view not in ("istek", "hediye"):
         rows = ((g, [o for o in hits if me.fine(g, o)]) for g, hits in rows)
     return [(g, hits) for g, hits in rows if hits]
 
@@ -763,7 +766,7 @@ def query(games, p, me=None):
     rows = [(g, [o for o in hits if o["pct"] >= min_pct and o["price"] <= max_price]) for g, hits in rows
             if (g["rating"] or 0) >= min_rating and (not genre or genre in g["genres"])
             and (p.get("tr") != "1" or g["tr"])
-            and (dlc or view == "istek" or g["kind"] == "game")
+            and (dlc or view in ("istek", "hediye") or g["kind"] == "game")
             and not (p.get("hideowned") == "1" and me.owned(g))]
     counts = {}
     for _, hits in rows:
@@ -774,6 +777,8 @@ def query(games, p, me=None):
         rows = [(g, [o for o in hits if o["store"] in stores]) for g, hits in rows]
     rows = [focus(g, hits, now) for g, hits in rows if hits]
     rows.sort(key=SORTS.get(p.get("sort"), SORTS["onerilen"]))
+    if view == "hediye":
+        rows.sort(key=lambda g: -g["at"])
     if view == "istek":
         rows.sort(key=lambda g: g["pct"] == 0)
     if view == "hepsi" and p.get("sort", "onerilen") == "onerilen":     # sahip olunan bedavalar en başı kaplamasın
@@ -1002,6 +1007,7 @@ class Handler(BaseHTTPRequestHandler):
             "rev": STORE.rev, "updated": max(STORE.updated.values(), default=None),
             "wish": query(STORE.games, {"view": "istek"}, me)["total"], "anyOwned": bool(me.own or me.titles or me.claims), "claims": len(me.claims), "library": sum(not g["dlc"] for g in STORE.shelf()),
             "total": len(live), "free": sum(g["kind"] == "game" for g, _ in visible(games, "bedava", me, now)),
+            "gifts": len(visible(games, "hediye", me, now)),
             "soon": sum(g["upcoming"] for g in STORE.games),
             "genres": sorted(genres, key=genres.get, reverse=True),
         }

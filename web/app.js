@@ -82,10 +82,12 @@ const isFreeOffer = o => !o.price && o.pct === 100;
 const freeNow = o => isFreeOffer(o) && !(o.start && new Date(o.start) > Date.now());
 const claimable = g => !(g.id in claims) && (g.offers || []).some(freeNow);
 
+const GIFTS = { key: "Steam anahtarı", item: "Oyun içi hediye", beta: "Deneme sürümü" };
+
 function card(g) {
   known.set(g.id, g);
   const shops = (g.free && !g.soon ? g.offers.filter(freeNow) : g.offers).map(o => o.store);      // bedava kartında yalnızca bedava verenler
-  const where = shops[0] + (shops.length > 1 ? ` +${shops.length - 1} mağaza` : "");
+  const where = g.gift ? [GIFTS[g.gift], !["Diğer", "Steam anahtarı"].includes(shops[0]) && shops[0], left(g.offers[0])].filter(Boolean).join(" · ") : shops[0] + (shops.length > 1 ? ` +${shops.length - 1} mağaza` : "");
   const worth = g.base || g.worth;
   const price = g.soon ? `<span>${startText(g.offers[0])}</span>`
     : g.free ? (worth ? `<s>${money(worth)}</s>` : "")
@@ -190,6 +192,7 @@ function drawEmpty(r) {
     if (status?.busy.length && !filtered()) message("Mağazalar taranıyor", "İlk tarama bir iki dakika sürer. Oyunlar geldikçe burada görünecek.");
     else if (state.view === "bedava" && !filtered() && !state.hideowned && status?.claims) message("Hepsini aldın", "Yeni bir bedava oyun çıkınca bildirim gelir.");
     else if (state.hideowned && !filtered()) message("Hepsi zaten sende var", "Sahip olduklarını da görmek için Göster menüsündeki seçeneği kapat.");
+    else if (state.view === "bedava" && state.stores.size === 1 && !(state.pct || state.max || state.rating || state.genre || state.tr || state.q)) message(`${[...state.stores][0]} şu an bedava oyun vermiyor`, "Yeni bir bedava oyun çıkınca burada görünür.");
     else message("Bu aramaya uyan fırsat yok", state.q ? "İndirimde olmayan sonuçlar aşağıda listelenir." : "Filtreleri gevşetmeyi dene.");
   }
 }
@@ -214,8 +217,9 @@ async function live(mine) {
 }
 
 function drawStores(counts) {
-  for (const s of state.stores) counts[s] ??= 0;
-  $("#stores").innerHTML = Object.entries(counts).sort((a, b) => b[1] - a[1])
+  const top = ["Steam", "Epic Games"];       // bu ikisi o an 0 olsa da listenin başında durur
+  for (const s of [...top, ...state.stores]) counts[s] ??= 0;
+  $("#stores").innerHTML = Object.entries(counts).sort((a, b) => top.includes(b[0]) - top.includes(a[0]) || top.includes(a[0]) && top.indexOf(a[0]) - top.indexOf(b[0]) || b[1] - a[1])
     .map(([s, n]) => `<button data-store="${esc(s)}" aria-pressed="${state.stores.has(s)}">${esc(s)}<span>${nf.format(n)}</span></button>`).join("");
 }
 function drawControls() {
@@ -297,7 +301,7 @@ function detail(id) {
     return `<li><div><b>${esc(o.store)}</b>${info ? `<small>${info}</small>` : ""}</div>
       ${o.pct > 0 ? `<span class="tag ${free ? "free" : ""}">${free ? "Bedava" : "%" + o.pct}</span>` : "<span></span>"}
       <div class="price">${free ? (o.base ? `<s>${money(o.base)}</s>` : "") : `${o.pct > 0 ? `<s>${money(o.base)}</s>` : ""}<strong>${o.price ? money(o.price) : "Ücretsiz"}</strong>`}</div>
-      <a class="cta ${free ? "free" : ""}" ${freeNow(o) && claimable(g) ? `data-ask="${g.id}"` : ""} href="${link(o.url)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(o.store)} sayfasını aç">Mağazaya git</a></li>`;
+      <a class="cta ${free ? "free" : ""}" ${freeNow(o) && claimable(g) ? `data-ask="${g.id}"` : ""} href="${link(o.url)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(o.store)} sayfasını aç">${g.gift && free ? "Hediyeyi al" : "Mağazaya git"}</a></li>`;
   };
   d.innerHTML = `${X}<div class="dart">${picture(g, g.hero || g.img)}${heart(g)}</div><div class="strip" id="strip"></div><div class="dbody">
     <h2 id="dTitle">${esc(g.title)}</h2><div class="facts">${facts.map(f => `<span>${f}</span>`).join("")}</div>
@@ -390,7 +394,7 @@ document.addEventListener("submit", e => {
 // ---------------------------------------------------------------- takvim
 const DAY = 864e5, REMIND = { 0: "Kapalı", 1: "1 saat kala", 3: "3 saat kala", 12: "12 saat kala", 24: "1 gün kala" };
 let calStore = "";
-const PAGES = { takvim: calendarPage, kutuphane: libraryPage, alinan: claimsPage };
+const PAGES = { hediye: giftsPage, takvim: calendarPage, kutuphane: libraryPage, alinan: claimsPage };
 async function calendarPage() {
   const [r] = await Promise.all([api("/api/games?view=takvim&limit=120"), settings || loadSettings()]);
   r.games.forEach(g => known.set(g.id, g));
@@ -423,6 +427,29 @@ async function calendarPage() {
     <div class="chips cals"><button data-cal="" aria-pressed="${!calStore}">Bütün mağazalar</button>${Object.entries(stores).sort((a, b) => b[1] - a[1]).map(([s, n]) => `<button data-cal="${esc(s)}" aria-pressed="${s === calStore}">${esc(s)} <small>${n}</small></button>`).join("")}</div>
     ${dated.length ? `<div class="cal" style="--days:${days};--now:${at(Date.now()).toFixed(1)}%"><div class="days" aria-hidden="true"><span></span><div>${head}</div><span></span></div><ol>${dated.map(row).join("")}</ol></div>` : ""}
     ${undated.length ? `<h2 class="sub">Bitiş tarihi açıklanmayanlar</h2><p class="note">Her an bitebilir, istiyorsan bekletme.</p><div class="grid">${undated.map(card).join("")}</div>` : ""}`;
+}
+
+// ---------------------------------------------------------------- hediyeler ve kodlar
+let giftKind = "";
+// Kart kampanyaları ve kodlar her gün değişiyor; toplayan siteler otomatik okumaya izin vermediği için sayfaları açılır.
+const CODES = [
+  ["https://kartavantaj.com/marka/steam-games", "Steam kart kampanyaları", "Bankaların ve kart uygulamalarının Steam harcamalarına verdiği iade ve indirimler."],
+  ["https://kartavantaj.com/marka/epic-games", "Epic kart kampanyaları", "Epic Games harcamalarında iade ve indirim veren kartlar."],
+  ["https://isthereanydeal.com/vouchers/", "Mağaza indirim kodları", "Fanatical, Green Man Gaming, GamersGate gibi mağazaların kodları. Sayfa İngilizce."],
+  ["https://store.steampowered.com/account/registerkey", "Steam kodunu kullan", "Elindeki oyun anahtarını Steam hesabına ekle."]];
+async function giftsPage() {
+  const r = await api("/api/games?view=hediye&limit=120"), kinds = {};
+  r.games.forEach(g => kinds[g.gift || "item"] = (kinds[g.gift || "item"] || 0) + 1);
+  if (!(giftKind in kinds)) giftKind = "";
+  const rows = r.games.filter(g => !giftKind || (g.gift || "item") === giftKind);
+  return `<div class="top"><div><h1>Hediyeler ve kodlar</h1><p>Steam anahtarları, oyun içi hediyeler, deneme sürümleri ve indirim kodları.</p></div></div>
+    <h2 class="sub first">İndirim kodları ve kart kampanyaları</h2>
+    <div class="codes">${CODES.map(([url, name, text]) => `<a href="${url}" target="_blank" rel="noopener noreferrer"><b>${name}</b><span>${text}</span></a>`).join("")}</div>
+    <p class="note">“Bedava cüzdan kodu” vadeden sitelere güvenme. Steam veya Epic şifreni hiçbirine yazma.</p>
+    <h2 class="sub">Bedava hediyeler</h2>
+    <p class="note">En yeniler başta. Bazıları için hediyeyi dağıtan sitede ücretsiz üyelik gerekir, anahtarlar bitmiş olabilir. Kaynak: <a class="link" href="https://www.gamerpower.com" target="_blank" rel="noopener noreferrer">GamerPower</a></p>
+    ${r.games.length ? `<div class="chips cals"><button data-gift="" aria-pressed="${!giftKind}">Hepsi <small>${r.games.length}</small></button>${Object.keys(GIFTS).filter(k => kinds[k]).map(k => `<button data-gift="${k}" aria-pressed="${k === giftKind}">${{ key: "Steam anahtarları", item: "Oyun içi hediyeler", beta: "Deneme sürümleri" }[k]} <small>${kinds[k]}</small></button>`).join("")}</div>
+    <div class="grid">${rows.map(card).join("")}</div>` : '<div class="empty"><h2>Şu an hediye yok</h2><p>Yeni bir hediye çıkınca burada görünür.</p></div>'}`;
 }
 
 // ---------------------------------------------------------------- kütüphanem
@@ -600,7 +627,7 @@ async function poll() {
     $("#update").hidden = !status.update;
     if (!status.update) $("#update").disabled = false;
     if (!$("#update").disabled) $("#update").textContent = `Güncelle (${status.update})`;
-    const n = { istek: status.wish || "", hepsi: status.total, bedava: status.free, takvim: "", kutuphane: status.library || "", alinan: status.claims || "" };
+    const n = { istek: status.wish || "", hepsi: status.total, bedava: status.free, takvim: "", hediye: status.gifts || "", kutuphane: status.library || "", alinan: status.claims || "" };
     for (const k in n) $(`[data-view=${k}] b`).textContent = n[k] === "" ? "" : nf.format(n[k]);
     if (genres !== (genres = status.genres.join())) $("#genres").innerHTML = '<button data-v="">Hepsi</button>' + status.genres.map(x => `<button data-v="${esc(x)}">${esc(x)}</button>`).join("");
     drawControls();
@@ -710,6 +737,7 @@ document.addEventListener("click", e => {
   else if ("libmore" in d) { lib.max = Infinity; load(); }
   else if ("accounts" in d) accountDialog();
   else if ("shops" in d) { const q = state.q; setView("hepsi"); state.q = $("#q").value = q; drawStage(); update(); }
+  else if ("gift" in d) { giftKind = d.gift; load().then(() => $(`[data-gift="${giftKind}"]`)?.focus()); }
   else if ("cal" in d) { calStore = d.cal; load().then(() => $(`[data-cal="${CSS.escape(calStore)}"]`)?.focus()); }
   else if (t.id === "settings" || "settings" in d) settingsDialog();
   else if ("test" in d) api("/api/settings/test", { method: "POST" }).then(() => $("#setNote").textContent = "Gönderildi. Birkaç saniye içinde sağ altta görünmezse Windows’un bildirim ayarlarına bak.").catch(() => {});

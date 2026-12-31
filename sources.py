@@ -385,6 +385,7 @@ def epic_free():
     return out
 
 
+GIFT_KEEP = 365 * 86400     # listede yıllar önceki kodlar da duruyor; çoğu tükenmiş
 STEAM_KEY = "Steam anahtarı"      # Steam'de değil, başka bir sitede üyelikle dağıtılan anahtar
 
 
@@ -393,10 +394,10 @@ def gamerpower_free():
     out = []
     for g in fetch("https://www.gamerpower.com/api/giveaways"):
         plats = g["platforms"]
-        if "PC" not in plats:
+        if "PC" not in plats or g["type"] == "Other":
             continue
         m = re.search(r"\(([^()]*)\)\s*(?:Key\s*)?Giveaway\s*$", g["title"], re.I)
-        title = re.sub(r"\s*(\([^()]*\))?\s*((Steam|Epic|GOG)?\s*Key\s*)?Giveaway\s*$", "", g["title"], flags=re.I)
+        title = re.sub(r"\s*(\([^()]*\))?\s*(DLC\s*)?((Steam|Epic|GOG)?\s*Key\s*)?Giveaway\s*$", "", g["title"], flags=re.I)
         kind = "game" if g["type"] in ("Game", "Early Access") and not re.search(r"\b(playtest|beta|demo)\b", g["title"], re.I) else "dlc"
         store = next((n for p, n in names if p in plats), None)
         if not store:
@@ -404,11 +405,20 @@ def gamerpower_free():
             store = "IndieGala" if "indiegala" in shop.lower() else shop if kind == "game" and re.fullmatch(r"[\w .'-]{2,20}", shop) else "Diğer"
         elif store == "Steam" and re.search(r"\bKey\s+Giveaway\s*$", g["title"], re.I):
             store = STEAM_KEY
+        # Hediyeler sayfası: deneme sürümü, Steam anahtarı ya da oyun içi hediye. Mağazanın bedava verdiği oyunlar Bedava'da.
+        beta = g["type"] == "Early Access" or re.search(r"\b(playtest|beta|demo)\b", g["title"], re.I)
+        gift = "beta" if beta else "key" if store == STEAM_KEY else "item" if kind == "dlc" else ""
+        try:
+            at = int(datetime.strptime(g.get("published_date") or "", "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).timestamp())
+        except ValueError:
+            at = 0
+        if gift and at and time.time() - at > GIFT_KEEP:
+            continue
         worth = re.sub(r"[^\d.]", "", g.get("worth") or "")
         end = g.get("end_date")
         out.append(offer(title, store, 0.0, float(worth) if worth else 0.0, g["open_giveaway_url"],
                          img=g.get("image") or "", hero=g.get("image") or "", desc=html.unescape(g.get("description") or ""),
-                         kind=kind,
+                         kind=kind, gift=gift, at=at,
                          end=end.replace(" ", "T") if end and end != "N/A" else None,
                          pct=100, official=False))
     return out

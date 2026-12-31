@@ -5,6 +5,7 @@ Steam, Epic Games, GOG ve diğer mağazalardaki bedava ve indirimli oyunları te
 ## Özellikler
 
 - Bedava oyun takvimi: hangi oyun ne zaman bitiyor, sırada ne var
+- Hediyeler: Steam anahtarları, oyun içi hediyeler, deneme sürümleri, indirim kodu ve kart kampanyası sayfaları
 - “Aldım” işareti: aldığın oyunlar listeden kalkar, toplam değeri görünür
 - Almadığın bedava oyunlar bitmeden hatırlatma
 - Aynı oyunun farklı mağazalardaki fiyatlarını karşılaştırma

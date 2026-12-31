@@ -239,6 +239,10 @@ dialog[open] { animation: rise .22s cubic-bezier(.2,.8,.3,1); } @keyframes rise 
 .got:hover { border-color: var(--soft); background: var(--raise); }
 .have { font-size: 13px; font-weight: 600; color: var(--soft); text-align: right; white-space: nowrap; }
 .sub { font-size: 21px; margin: 40px 0 6px; } .sub + .note { margin-bottom: 18px; }
+.sub.first { margin-top: 8px; margin-bottom: 14px; }
+.codes { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; margin-bottom: 14px; }
+.codes a { display: flex; flex-direction: column; gap: 5px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--ink); text-decoration: none; }
+.codes a:hover { background: var(--raise); } .codes b { font-size: 16px; } .codes span { font-size: 13.5px; line-height: 1.45; color: var(--soft); }
 .won { display: flex; gap: 34px; color: var(--soft); font-size: 14px; } .won b { display: block; font-size: 32px; font-weight: 800; line-height: 1.15; color: var(--ink); font-variant-numeric: tabular-nums; }
 
 .shelf { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-bottom: 20px; } .shelf .sort { margin-left: auto; } .shelf small { margin-left: 4px; opacity: .7; } .hint { margin-bottom: 18px; } .morelib { margin-top: 24px; text-align: center; } .card .none { color: var(--soft); }
