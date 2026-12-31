@@ -78,11 +78,13 @@ document.addEventListener("load", e => {
   box.style.setProperty("--art", `url(${JSON.stringify(i.currentSrc)})`);
 }, true);
 
-const claimable = g => g.free && !g.soon && !(g.id in claims);
+const isFreeOffer = o => !o.price && o.pct === 100;
+const freeNow = o => isFreeOffer(o) && !(o.start && new Date(o.start) > Date.now());
+const claimable = g => !(g.id in claims) && (g.offers || []).some(freeNow);
 
 function card(g) {
   known.set(g.id, g);
-  const shops = g.offers.map(o => o.store);
+  const shops = (g.free && !g.soon ? g.offers.filter(freeNow) : g.offers).map(o => o.store);      // bedava kartında yalnızca bedava verenler
   const where = shops[0] + (shops.length > 1 ? ` +${shops.length - 1} mağaza` : "");
   const worth = g.base || g.worth;
   const price = g.soon ? `<span>${startText(g.offers[0])}</span>`
@@ -93,7 +95,7 @@ function card(g) {
   return `<article class="card"><div class="art">${picture(g, g.img)}${g.owned ? '<span class="mine">Kütüphanende</span>' : g.wish && state.view !== "istek" ? '<span class="mine">İstek listende</span>' : ""}</div>${heart(g)}
     <div class="info"><h3><button data-open="${g.id}" title="${esc(g.title)}">${esc(g.title)}</button></h3>
     <p class="meta">${[goal && `<b class="goal">Hedef ${money(goal)}</b>`, ratingHtml(g), esc(where)].filter(Boolean).join(" · ")}</p>
-    <div class="price">${tag(g)}${price}${claimable(g) ? `<button class="got" data-claim="${g.id}" aria-label="${esc(g.title)}: aldım, listeden kaldır">Aldım</button>` : ""}</div></div></article>`;
+    <div class="price">${tag(g)}${price}${g.free && claimable(g) ? `<button class="got" data-claim="${g.id}" aria-label="${esc(g.title)}: aldım, listeden kaldır">Aldım</button>` : ""}</div></div></article>`;
 }
 
 // ---------------------------------------------------------------- liste
@@ -252,7 +254,7 @@ const update = () => {
 // ---------------------------------------------------------------- vitrin
 async function loadStage() {
   const r = await api("/api/games?view=bedava&limit=60");
-  const rank = g => g.offers.some(o => o.endExact) ? 0 : g.offers.some(o => ["Steam", "Epic Games", "GOG"].includes(o.store) && !o.price) ? 1 : 2;
+  const rank = g => g.offers.some(o => o.endExact) ? 0 : g.offers.some(o => ["Steam", "Epic Games", "GOG"].includes(o.store) && freeNow(o)) ? 1 : 2;
   const chosen = stage.find(g => g.on)?.id;
   stage = r.games.filter(g => !g.got).sort((a, b) => rank(a) - rank(b)).slice(0, 8);
   stage.forEach(g => known.set(g.id, g));
@@ -276,7 +278,7 @@ function drawStage() {
     <div class="rail">${(stage.indexOf(g) < 4 ? stage : [g, ...stage.filter(x => x !== g)]).slice(0, 6).map(x => `<button data-stage="${x.id}" aria-pressed="${!!x.on}">${picture(x, x.img)}
       <span><b>${esc(x.title)}</b><small>${esc(x.offers[0].store)}</small></span></button>`).join("")}</div>`;
 }
-setInterval(() => $$("[data-end]").forEach(b => { const o = known.get(b.dataset.end)?.offers[0]; if (o) b.textContent = left(o); }), 1000);
+setInterval(() => $$("[data-end]").forEach(b => { const o = stage.find(g => g.id === b.dataset.end)?.offers[0]; if (o) b.textContent = left(o); }), 1000);
 setInterval(() => $$("[data-until]").forEach(b => b.textContent = left({ end: b.dataset.until, endExact: true })), 1000);
 setInterval(fill, 1000);      // kaydırma olayı kaçsa da liste dolmaya devam etsin
 
@@ -295,13 +297,13 @@ function detail(id) {
     return `<li><div><b>${esc(o.store)}</b>${info ? `<small>${info}</small>` : ""}</div>
       ${o.pct > 0 ? `<span class="tag ${free ? "free" : ""}">${free ? "Bedava" : "%" + o.pct}</span>` : "<span></span>"}
       <div class="price">${free ? (o.base ? `<s>${money(o.base)}</s>` : "") : `${o.pct > 0 ? `<s>${money(o.base)}</s>` : ""}<strong>${o.price ? money(o.price) : "Ücretsiz"}</strong>`}</div>
-      <a class="cta ${free ? "free" : ""}" ${free && claimable(g) ? `data-ask="${g.id}"` : ""} href="${link(o.url)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(o.store)} sayfasını aç">Mağazaya git</a></li>`;
+      <a class="cta ${free ? "free" : ""}" ${freeNow(o) && claimable(g) ? `data-ask="${g.id}"` : ""} href="${link(o.url)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(o.store)} sayfasını aç">Mağazaya git</a></li>`;
   };
   d.innerHTML = `${X}<div class="dart">${picture(g, g.hero || g.img)}${heart(g)}</div><div class="strip" id="strip"></div><div class="dbody">
     <h2 id="dTitle">${esc(g.title)}</h2><div class="facts">${facts.map(f => `<span>${f}</span>`).join("")}</div>
     <p class="desc" id="desc" ${g.desc && g.desc !== g.title ? "" : "hidden"}>${esc(g.desc)}</p>
     ${g.offers.length ? `<ul class="offers">${g.offers.map(row).join("")}</ul>` : ""}
-    ${g.free || !g.price ? "" : '<div class="track"><p id="low" aria-live="polite">Fiyat geçmişine bakılıyor…</p><div id="target"></div></div>'}
+    ${claimable(g) || !bestPrice(g) ? "" : '<div class="track"><p id="low" aria-live="polite">Fiyat geçmişine bakılıyor…</p><div id="target"></div></div>'}
     ${g.offers.some(o => o.region === "US") ? '<p class="note">ABD fiyatı yazan mağazalarda Türkiye fiyatı farklı olabilir. Ödemeden önce mağaza sayfasında kontrol et.</p>' : ""}
     ${cur === "TRY" ? '<p class="note">TL tutarları güncel kurla hesaplanır, vergi ve kart masrafı dahil değildir.</p>' : ""}
     <div class="row">${claimable(g) ? `<button class="ghost" data-claim="${g.id}">Aldım, listeden kaldır</button>` : ""}</div></div>`;
@@ -339,15 +341,21 @@ function showShot(i) {
   box.firstElementChild.replaceWith(el);
   $("#detail").scrollTo({ top: 0, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
 }
+// Mağaza seçiliyken karttaki fiyat o mağazanındır; geçmiş ve hedef ise bütün mağazaların en ucuzuna bakar.
+function bestPrice(g) {
+  const now = (g.offers || []).filter(o => !(o.start && new Date(o.start) > Date.now()));
+  return now.length ? Math.min(...now.map(o => o.price)) : g.price;
+}
 async function showLow(g) {
+  const price = bestPrice(g);
   let text;
   try {
     const { low } = await api("/api/low?" + new URLSearchParams({ title: g.title, appid: g.appid || "" }));
     if (!low) text = "Bu oyun için kayıtlı fiyat geçmişi yok.";
     else {
       const when = low.date ? new Date(low.date * 1000).toLocaleDateString("tr-TR", { month: "long", year: "numeric" }) : "";
-      const verdict = g.price < low.price - 0.004 ? "Şu anki fiyat bundan da ucuz." : g.price < low.price + 0.01 ? "Şu an en düşük seviyesinde." : `Şu anki fiyat ${money(g.price - low.price)} daha pahalı.`;
-      text = `<b>Kayıtlı en düşük fiyat: ${money(low.price)}</b>${when ? ` (${when})` : ""}. <span class="${g.price < low.price + 0.01 ? "good" : ""}">${verdict}</span><small>Geçmiş, ABD mağazalarının fiyatlarına dayanır.</small>`;
+      const verdict = price < low.price - 0.004 ? "Şu anki fiyat bundan da ucuz." : price < low.price + 0.01 ? "Şu an en düşük seviyesinde." : `Şu anki fiyat ${money(price - low.price)} daha pahalı.`;
+      text = `<b>Kayıtlı en düşük fiyat: ${money(low.price)}</b>${when ? ` (${when})` : ""}. <span class="${price < low.price + 0.01 ? "good" : ""}">${verdict}</span><small>Geçmiş, ABD mağazalarının fiyatlarına dayanır.</small>`;
     }
   } catch { text = "Fiyat geçmişi şu an alınamadı."; }
   if (open === g.id && $("#low")) $("#low").innerHTML = text;
@@ -357,7 +365,7 @@ function drawTarget(note = "") {
   const box = $("#target"), g = known.get(open);
   if (!box || !g) return;
   const goal = favOf(g)?.target;
-  note ||= goal ? g.price <= goal ? "Şu an zaten bu fiyatın altında. Daha da düşerse haber veririz." : `Fiyat ${money(goal)} ya da altına inince bildirim gelir.` : "";
+  note ||= goal ? bestPrice(g) <= goal ? "Şu an zaten bu fiyatın altında. Daha da düşerse haber veririz." : `Fiyat ${money(goal)} ya da altına inince bildirim gelir.` : "";
   box.innerHTML = `<form id="targetForm"><label for="goal">Hedef fiyat (${unit() === 1 ? "$" : "TL"})</label>
     <div class="field"><input id="goal" inputmode="decimal" autocomplete="off" placeholder="Örneğin ${unit() === 1 ? "5" : nf.format(Math.round(5 * rate))}" value="${goal ? String(unit() === 1 ? goal : Math.round(goal * rate)).replace(".", ",") : ""}">
     <button class="ghost">${goal ? "Değiştir" : "Haber ver"}</button>${goal ? '<button type="button" class="ghost" data-notarget>Kaldır</button>' : ""}</div></form>${note ? `<p class="note" role="status">${esc(note)}</p>` : ""}`;
@@ -383,7 +391,6 @@ document.addEventListener("submit", e => {
 const DAY = 864e5, REMIND = { 0: "Kapalı", 1: "1 saat kala", 3: "3 saat kala", 12: "12 saat kala", 24: "1 gün kala" };
 let calStore = "";
 const PAGES = { takvim: calendarPage, kutuphane: libraryPage, alinan: claimsPage };
-const isFreeOffer = o => !o.price && o.pct === 100;
 async function calendarPage() {
   const [r] = await Promise.all([api("/api/games?view=takvim&limit=120"), settings || loadSettings()]);
   r.games.forEach(g => known.set(g.id, g));
@@ -482,6 +489,7 @@ function claim(id) {
       const gone = $$(`#grid [data-claim="${id}"]`).map(b => b.closest(".card"));
       gone.forEach(c => c.remove()); offset -= gone.length; total -= gone.length; drawCount();
       if (!total) load();
+      else api("/api/games?" + params({ limit: 1 })).then(r => drawStores(r.stores)).catch(() => {});      // mağaza sayıları da insin
     }
     firstPage = "";
     loadStage(); poll();

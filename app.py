@@ -22,7 +22,7 @@ import account
 import library
 import sources
 
-VERSION = "1.13.0"
+VERSION = "1.14.0"
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
 # Paketlenmiş uygulama verisini kullanıcı klasöründe tutar; güncelleme silmesin.
@@ -163,6 +163,25 @@ def pending(o, now):
     return bool(o["start"]) and (parse_time(o["start"]) or 0) > now
 
 
+def free_now(o, now):
+    return o["price"] == 0 and o["pct"] == 100 and not pending(o, now)
+
+
+def score(g):
+    popularity = math.log10(g["reviews"] + 1) / 6
+    return (g["rating"] or 50) / 100 * popularity * (0.35 + g["pct"] / 100)
+
+
+def focus(g, hits, now):
+    """Oyunu, aranan koşula uyan tekliflerin en iyisiyle gösterir: Steam seçiliyken karttaki fiyat Steam'inki olmalı."""
+    best = hits[0]
+    if best is g["offers"][0]:
+        return g
+    g = {**g, "offers": hits + [o for o in g["offers"] if o not in hits], "soon": pending(best, now), "free": best["price"] == 0 and best["pct"] == 100,
+         **{k: best[k] for k in ("price", "base", "pct")}}
+    return {**g, "score": score(g)}
+
+
 def group_offers(offers, assets):
     """Aynı oyunun farklı mağazalardaki tekliflerini tek kayıtta birleştirir."""
     groups, now = {}, time.time()
@@ -218,8 +237,7 @@ def group_offers(offers, assets):
         g["price"], g["base"] = best["price"], best["base"]
         g["pct"] = best["pct"]
         g["free"] = best["price"] == 0 and best["pct"] == 100
-        popularity = math.log10(g["reviews"] + 1) / 6
-        g["score"] = (g["rating"] or 50) / 100 * popularity * (0.35 + g["pct"] / 100)
+        g["score"] = score(g)
         out.append(g)
     return out
 
@@ -264,7 +282,9 @@ class Me:
 
     def got(self, g):
         """Bedava dağıtımı kaçırmış sayılmaz: Aldım denmiş, Steam'de var ya da dağıtım yalnızca Epic'te ve orada zaten var."""
-        return self.claimed(g) or g["appid"] in self.own or self.owned(g) and all(o["store"] == "Epic Games" for o in g["offers"] if o["price"] == 0)
+        now, free = time.time(), [o for o in g["offers"] if o["price"] == 0 and o["pct"] == 100]
+        free = [o for o in free if not pending(o, now)] or free
+        return self.claimed(g) or g["appid"] in self.own or self.owned(g) and all(o["store"] == "Epic Games" for o in free)
 
     def mark(self, g):
         return {**g, "wish": g["appid"] in self.wish, "owned": self.owned(g), "got": self.got(g)}
@@ -582,14 +602,14 @@ class Store:
         say_free = toast if self.settings["free"] else lambda *a: None      # kapalıyken de görüldü sayılır, açınca birikmez
         say_wish = toast if self.settings["wish"] else lambda *a: None
         with self.notify_lock:
-            seen = self.seen()
+            seen, now = self.seen(), time.time()
             current = {f"{g['id']}:{o['store']}": g for g in self.games
                        if g["free"] and not g["soon"] and g["kind"] == "game"
-                       for o in g["offers"] if o["price"] == 0 and o["store"] in LOUD}
+                       for o in g["offers"] if free_now(o, now) and o["store"] in LOUD}
             me = self.me()
             deals = {me.key(g): g for g in self.games if me.due(g)}
             current = {k: g for k, g in current.items() if not me.wants(g) and not me.got(g)}     # bunların kendi bildirimi var
-            now, seen = time.time(), seen or {}
+            seen = seen or {}
             new_deals = [g for k, g in deals.items() if k not in seen]
             fresh = {k: g for k, g in current.items() if k not in seen}
             active = dict.fromkeys([*deals, *current], now)
@@ -616,7 +636,7 @@ class Store:
                 say_free(f"{len(games)} bedava oyun var", ", ".join(g["title"] for g in games[:4]))
             else:
                 for g in games:
-                    shops = ", ".join(o["store"] for o in g["offers"] if o["price"] == 0)
+                    shops = ", ".join(o["store"] for o in g["offers"] if free_now(o, now))
                     say_free(f"Bedava: {g['title']}", f"{shops} üzerinden hesabına ekleyebilirsin.")
 
     def remind(self):
@@ -631,7 +651,7 @@ class Store:
                 if not g["free"] or g["soon"] or g["kind"] != "game" or me.got(g):
                     continue
                 for o in g["offers"]:
-                    if o["price"] or o["pct"] != 100 or not o["end"] or o["store"] not in LOUD or pending(o, now):
+                    if not free_now(o, now) or not o["end"] or o["store"] not in LOUD:
                         continue
                     left = (parse_time(o["end"]) or 0) - now if o["endExact"] else None
                     if 0 < left <= hours * 3600 if left is not None else o["end"][:10] == f"{today:%Y-%m-%d}" and today.hour >= 10:
@@ -694,7 +714,7 @@ def toast(title, body):
 
 SORTS = {
     # Büyük mağazaların bedavaları başta; az bilinenler "Bedava" sekmesinde.
-    "onerilen": lambda g: (-(g["free"] and any(o["price"] == 0 and o["store"] in MAJOR for o in g["offers"])), -g["score"]),
+    "onerilen": lambda g: (-(g["free"] and any(o["price"] == 0 and o["pct"] == 100 and o["store"] in MAJOR for o in g["offers"])), -g["score"]),
     "indirim": lambda g: (-g["pct"], -g["score"]),
     "ucuz": lambda g: (g["price"], -g["score"]),
     "puan": lambda g: (-(g["rating"] or 0) if g["reviews"] >= 50 else 0, -g["reviews"]),
@@ -703,8 +723,23 @@ SORTS = {
 }
 
 
+def visible(games, view, me, now):
+    """Sayfadaki oyunlar ve her birinin o sayfaya uyan teklifleri: Bedava'da yalnızca bedava veren mağazalar sayılır."""
+    if view == "istek":     # kalple eklenenler indirimde olmasa da görünür
+        rows = ((g, g["offers"] if me.fav(g) else [o for o in g["offers"] if o["pct"] > 0]) for g in games if me.wants(g))
+    elif view == "yakinda":
+        rows = ((g, [o for o in g["offers"] if pending(o, now)]) for g in games if g["upcoming"])
+    elif view == "takvim":      # şu an bedava olanlar ve duyurulmuş olanlar
+        rows = ((g, [o for o in g["offers"] if free_now(o, now) or pending(o, now)]) for g in games if (g["free"] or g["upcoming"]) and not me.claimed(g))
+    elif view == "bedava":
+        rows = ((g, [o for o in g["offers"] if free_now(o, now)]) for g in games if g["free"] and not me.claimed(g))
+    else:
+        rows = ((g, [o for o in g["offers"] if o["pct"] > 0 and not pending(o, now)]) for g in games if not (g["free"] and me.claimed(g)))
+    return [(g, hits) for g, hits in rows if hits]
+
+
 def query(games, p, me=None):
-    me = me or Me()
+    me, now = me or Me(), time.time()
     def num(name, default):
         try:
             value = float(p[name])
@@ -713,36 +748,25 @@ def query(games, p, me=None):
             return default
 
     view = p.get("view", "hepsi")
-    if view == "istek":     # kalple eklenenler indirimde olmasa da görünür
-        rows = [g for g in games if me.fav(g) or g["appid"] in me.wish and g["pct"] > 0]
-    elif view == "yakinda":
-        now = time.time()
-        rows = [{**g, "soon": True, "offers": sorted(g["offers"], key=lambda o: not pending(o, now))} for g in games if g["upcoming"]]
-    elif view == "takvim":      # şu an bedava olanlar ve duyurulmuş olanlar
-        now = time.time()
-        rows = [g if g["free"] and not g["soon"] else {**g, "soon": True, "offers": sorted(g["offers"], key=lambda o: not pending(o, now))}
-                for g in games if (g["free"] or g["upcoming"]) and not me.claimed(g)]
-    elif view == "bedava":
-        rows = [g for g in games if g["free"] and not g["soon"] and not me.claimed(g)]
-    else:
-        rows = [g for g in games if not g["soon"] and g["pct"] > 0 and not (g["free"] and me.claimed(g))]
+    rows = visible(games, view, me, now)
     if norm(p.get("q", "")):
         fits = matcher(p["q"])
-        rows = [g for g in rows if fits(g["title"])]
+        rows = [(g, hits) for g, hits in rows if fits(g["title"])]
     min_pct, max_price, min_rating = num("pct", 0), num("max", 1e9), num("rating", 0)
     genre, dlc = p.get("genre"), p.get("dlc") == "1"
-    rows = [g for g in rows if g["pct"] >= min_pct and g["price"] <= max_price
-            and (g["rating"] or 0) >= min_rating and (not genre or genre in g["genres"])
+    rows = [(g, [o for o in hits if o["pct"] >= min_pct and o["price"] <= max_price]) for g, hits in rows
+            if (g["rating"] or 0) >= min_rating and (not genre or genre in g["genres"])
             and (p.get("tr") != "1" or g["tr"])
             and (dlc or view == "istek" or g["kind"] == "game")
             and not (p.get("hideowned") == "1" and me.owned(g))]
     counts = {}
-    for g in rows:
-        for o in g["offers"]:
+    for _, hits in rows:
+        for o in hits:
             counts[o["store"]] = counts.get(o["store"], 0) + 1
     stores = set(filter(None, p.get("stores", "").split("|")))
     if stores:
-        rows = [g for g in rows if any(o["store"] in stores for o in g["offers"])]
+        rows = [(g, [o for o in hits if o["store"] in stores]) for g, hits in rows]
+    rows = [focus(g, hits, now) for g, hits in rows if hits]
     rows.sort(key=SORTS.get(p.get("sort"), SORTS["onerilen"]))
     if view == "istek":
         rows.sort(key=lambda g: g["pct"] == 0)
@@ -953,7 +977,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def status(self):
         acc, me = STORE.account, STORE.me()
-        live = [g for g in STORE.current() if not g["soon"] and g["pct"] > 0 and g["kind"] == "game" and not (g["free"] and me.claimed(g))]
+        now, games = time.time(), STORE.current()
+        live = [g for g, _ in visible(games, "hepsi", me, now) if g["kind"] == "game"]
         wish = set(acc.get("wishlist", []))
         epic = {norm(r["title"]) for r in STORE.epic or ()}
         genres = {}
@@ -964,13 +989,13 @@ class Handler(BaseHTTPRequestHandler):
             "account": None if not acc else {
                 "name": acc["name"], "avatar": acc["avatar"], "synced": acc.get("synced"), "problem": acc.get("problem"),
                 "wishlist": len(wish), "owned": len(acc.get("owned", [])), "hasKey": bool(acc.get("key")),
-                "deals": sum(g["appid"] in wish and g["pct"] > 0 for g in STORE.games)},
+                "deals": sum(g["appid"] in wish and g["pct"] > 0 and not g["soon"] for g in STORE.games)},
             "epic": None if STORE.epic is None else {"on": STORE.settings["epic"], "count": len(STORE.epic), "listed": sum(norm(g["title"]) in epic for g in STORE.games)},
             "version": VERSION, "update": UPDATE["ready"], "updateState": UPDATE["state"], "updateChecked": UPDATE["checked"],
             "busy": sorted(STORE.busy), "errors": dict(STORE.errors), "rate": STORE.rate,
             "rev": STORE.rev, "updated": max(STORE.updated.values(), default=None),
             "wish": query(STORE.games, {"view": "istek"}, me)["total"], "anyOwned": bool(me.own or me.titles or me.claims), "claims": len(me.claims), "library": sum(not g["dlc"] for g in STORE.shelf()),
-            "total": len(live), "free": sum(g["free"] for g in live),
+            "total": len(live), "free": sum(g["kind"] == "game" for g, _ in visible(games, "bedava", me, now)),
             "soon": sum(g["upcoming"] for g in STORE.games),
             "genres": sorted(genres, key=genres.get, reverse=True),
         }

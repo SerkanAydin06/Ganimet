@@ -92,6 +92,15 @@ def _steam_rows(markup, games_only=True):
         orig = re.search(r'discount_original_price">([^<]+)<', row)
         orig = re.sub(r"[^\d.]", "", orig.group(1)) if orig else ""
         base = float(orig) if orig else price
+        if not price and 0 < pct < 100:     # Steam bazen 0 bildiriyor, gerçek fiyat indirim kutusunda
+            shown = re.search(r'search_discount_block" data-price-final="(\d+)"', row)
+            price = int(shown.group(1)) / 100 if shown and int(shown.group(1)) else round(base * (100 - pct) / 100, 2)
+        # Paketle de satılıyorsa kutudaki indirim ve eski fiyat pakete ait; oyununki yaklaşık hesaplanır, _own_prices kesinini sorar.
+        bundle = re.search(r'data-bundlediscount="(\d+)"', row)
+        bundle = int(bundle.group(1)) if bundle else 0
+        if 0 < bundle < 100 and pct < 100:
+            pct = max(0, round(100 - (100 - pct) / (100 - bundle) * 100))
+            base = round(price / (1 - pct / 100), 2)
         img = re.search(r'<img src="([^"]+)"', row)
         rev = re.search(r"(\d+)% of the ([\d,]+) user reviews", row)
         rel = re.search(r'search_released[^>]*>\s*([^<]*?)\s*<', row)
@@ -111,8 +120,26 @@ def _steam_rows(markup, games_only=True):
                   year=int(year.group(0)) if year else None, genres=genres,
                   kind="game" if games_only else "dlc")
         o["pct"] = pct
+        if bundle:
+            o["bundle"] = True
         out.append(o)
     return out
+
+
+def _own_prices(rows):
+    """Pakette indirimli oyunların kendi fiyatı ve indirimi; alınamazsa yaklaşık değer kalır."""
+    ask = {str(o["appid"]): o for o in rows if o.pop("bundle", None)}
+    if not ask:
+        return rows
+    try:
+        got = fetch("https://store.steampowered.com/api/appdetails?cc=TR&filters=price_overview&appids=" + ",".join(ask), 1)
+        for appid, o in ask.items():
+            p = ((got.get(appid) or {}).get("data") or {}).get("price_overview") if got else None
+            if p and p.get("currency") == "USD":
+                o.update(price=p["final"] / 100, base=p["initial"] / 100, pct=p["discount_percent"])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        skipped("Steam paket fiyatları", e)
+    return rows
 
 
 def _steam_search(params, retries=2):
@@ -129,7 +156,7 @@ def steam_deals(part):
     first = part * STEAM_SLICE
     with ThreadPoolExecutor(2) as ex:
         rows = [o for r in ex.map(page, range(first, first + STEAM_SLICE)) for o in r]
-    return [o for o in rows if o["pct"] > 0]
+    return [o for o in _own_prices(rows) if o["pct"] > 0]
 
 
 def steam_free():
