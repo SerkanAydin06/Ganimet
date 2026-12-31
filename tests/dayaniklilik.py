@@ -49,3 +49,10 @@ k.SetDllDirectoryW(None)
 code = "import sys,threading,time; sys.path.insert(0,sys.argv[1]); import app\nfrom concurrent.futures import ThreadPoolExecutor as E\ndef f():\n  with E(2) as x: list(x.map(time.sleep,[30,30]))\nthreading.Thread(target=f,daemon=True).start(); time.sleep(.3); app.leave()"
 t0 = time.time(); assert subprocess.run([sys.executable, "-B", "-c", code, sys.argv[1]], timeout=25).returncode == 0 and time.time() - t0 < 20
 print("dayaniklilik TAMAM")
+# güncellemeden sonraki ilk açılışta mağazalar beklemeden yeniden taranır, eldeki liste o sırada görünür
+now = time.time(); old = {"GOG": [sources.offer("Eski", "GOG", 5., 10., "https://e/")]}
+for version, due in (("0.0.1", True), (app.VERSION, False)):
+    app.save("cache.json", {"version": version, "offers": old, "updated": {"GOG": now, "Kalkan kaynak": now}, "rate": 1})
+    n = app.Store(); assert (now - n.updated["GOG"] > app.SOURCES["GOG"][1]) is due and [g["title"] for g in n.games] == ["Eski"]
+n.persist(); assert app.load("cache.json", {})["version"] == app.VERSION
+print("surum degisince tarama TAMAM")

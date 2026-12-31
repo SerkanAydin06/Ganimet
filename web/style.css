@@ -245,7 +245,7 @@ dialog[open] { animation: rise .22s cubic-bezier(.2,.8,.3,1); } @keyframes rise 
 .codes a:hover { background: var(--raise); } .codes b { font-size: 16px; } .codes span { font-size: 13.5px; line-height: 1.45; color: var(--soft); }
 .won { display: flex; gap: 34px; color: var(--soft); font-size: 14px; } .won b { display: block; font-size: 32px; font-weight: 800; line-height: 1.15; color: var(--ink); font-variant-numeric: tabular-nums; }
 
-.won { align-items: center; } #pick { margin-bottom: 22px; } #pick .lead { height: clamp(300px, calc(36vh / var(--z)), 440px); } #pick .x { position: absolute; margin: 0; top: 14px; right: 14px; }
+.won { align-items: center; } #pick { margin-bottom: 22px; } #pick .cta { background: #f4f2ec; color: #11141f; } #pick .lead { height: clamp(300px, calc(36vh / var(--z)), 440px); } #pick .x { position: absolute; margin: 0; top: 14px; right: 14px; }
 .lead select { min-height: 46px; background-color: #0b0e17b3; border-color: #ffffff59; color: #fff; } .lead option { background: #1a1f2e; color: #fff; }
 .shelf { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-bottom: 20px; } .shelf .sort { margin-left: auto; } .shelf small { margin-left: 4px; opacity: .7; } .hint { margin-bottom: 18px; } .morelib { margin-top: 24px; text-align: center; } .card .none { color: var(--soft); }
 

@@ -137,6 +137,8 @@ def _own_prices(rows):
             p = ((got.get(appid) or {}).get("data") or {}).get("price_overview") if got else None
             if p and p.get("currency") == "USD":
                 o.update(price=p["final"] / 100, base=p["initial"] / 100, pct=p["discount_percent"])
+            elif got and (got.get(appid) or {}).get("success") and not got[appid].get("data"):      # kendi fiyatı yok: ücretsiz oyun, indirim pakete ait
+                o["pct"] = 0
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
         skipped("Steam paket fiyatları", e)
     return rows
@@ -471,6 +473,13 @@ def gamerpower_free():
 
 # ---------------------------------------------------------------- Canlı arama ve kur
 
+def _steam_playable_free(appids):
+    """Fiyatı yazmayanlardan gerçekten ücretsiz oynananlar; ötekiler henüz çıkmamış ya da satıştan kalkmış."""
+    q = {"ids": [{"appid": i} for i in appids], "context": {"language": "english", "country_code": "TR"}, "data_request": {"include_release": True}}
+    r = fetch("https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json=" + urllib.parse.quote(json.dumps(q)), 0)
+    return {i.get("appid") for i in r["response"].get("store_items", []) if i.get("is_free") and not (i.get("release") or {}).get("is_coming_soon")}
+
+
 def live_search(term):
     """İndirimde olsun olmasın bütün mağazalarda arar."""
     def steam():
@@ -483,6 +492,15 @@ def live_search(term):
             if not p["initial"]:
                 o["pct"] = 0    # hep ücretsiz oyun; kampanya değil
             out.append(o)
+        blank = {o["appid"] for o in out if not o["price"] and not o["pct"]}
+        try:
+            free = _steam_playable_free(blank) if blank else set()
+        except Exception as e:      # bilinmiyorsa "ücretsiz" demektense gösterme
+            skipped("Steam ücretsiz bilgisi", e)
+            return [o for o in out if o["appid"] not in blank]
+        for o in out:
+            if o["appid"] in blank - free:
+                o["unpriced"] = True
         return out
 
     def gog():

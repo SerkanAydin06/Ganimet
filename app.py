@@ -2,6 +2,7 @@
 import argparse
 import functools
 import hashlib
+import io
 import json
 import math
 import os
@@ -22,7 +23,7 @@ import account
 import library
 import sources
 
-VERSION = "1.18.0"
+VERSION = "1.18.1"
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
 # Paketlenmiş uygulama verisini kullanıcı klasöründe tutar; güncelleme silmesin.
@@ -219,7 +220,7 @@ def group_offers(offers, assets):
         # Aynı mağaza iki kaynaktan geldiyse ucuz olan kalır; eşitlikte resmi kaynak.
         if not old or o["price"] < old["price"]:
             g["offers"][o["store"]] = {k: o[k] for k in
-                                       ("store", "price", "base", "pct", "url", "end", "endExact", "start", "region")} | ({"f2p": True} if o.get("f2p") else {})
+                                       ("store", "price", "base", "pct", "url", "end", "endExact", "start", "region")} | {k: True for k in ("f2p", "unpriced") if o.get(k)}
         elif not old["base"] and o["base"]:
             old["base"] = o["base"]
     out = []
@@ -232,7 +233,7 @@ def group_offers(offers, assets):
         g["hero"] = a.get("hero") or g["hero"] or g["img"]
         g["img2"], g["hero2"] = a.get("img2") or "", a.get("hero2") or ""
         # Henüz başlamamış teklif bedava da olsa sona: en iyi fiyat şu an geçerli olandır.
-        g["offers"] = sorted(g["offers"].values(), key=lambda x: (pending(x, now), x["price"], -x["pct"]))
+        g["offers"] = sorted(g["offers"].values(), key=lambda x: (pending(x, now), x.get("unpriced", False), x["price"], -x["pct"]))
         started = [o for o in g["offers"] if not pending(o, now)]
         g["soon"] = not started
         g["upcoming"] = len(started) < len(g["offers"])
@@ -303,6 +304,9 @@ class Store:
         cache = load("cache.json", {})
         self.offers = {k: v for k, v in cache.get("offers", {}).items() if k in SOURCES}
         self.updated = cache.get("updated", {})
+        if cache.get("version") != VERSION:     # yeni sürüm fiyatları daha doğru okuyor olabilir: eskiler dursun ama hemen yeniden taransın
+            now = time.time()
+            self.updated = {k: min(t, now - SOURCES[k][1] - 1) for k, t in self.updated.items() if k in SOURCES}
         self.rate = cache.get("rate")
         self.assets = load("assets.json", {})
         self.errors, self.busy, self.tried, self.retry = {}, set(), {}, {}
@@ -338,7 +342,7 @@ class Store:
 
     def persist(self):
         with self.lock:
-            save("cache.json", {"offers": self.offers, "updated": self.updated, "rate": self.rate})
+            save("cache.json", {"version": VERSION, "offers": self.offers, "updated": self.updated, "rate": self.rate})
 
     def run_source(self, name):
         with self.lock:
@@ -368,22 +372,29 @@ class Store:
         self.rebuild()
 
     def sync_account(self):
-        acc = self.account
-        if not acc:
-            return []
+        while True:     # eşitleme sürerken hesap ya da anahtar değiştiyse yenisiyle baştan
+            acc = self.account
+            if not acc:
+                return []
+            key = acc.get("key")
+            rows = self.read_account(acc, key)
+            if rows is not None:
+                return rows
+
+    def read_account(self, acc, key):
         wish = account.wishlist(acc["steamid"])
         rows = account.wishlist_offers(wish)
         own, games, problem = acc.get("owned", []), acc.get("games", []), None
         name, avatar = account.profile(acc["steamid"]) or (acc["name"], acc["avatar"])     # girişte okunamadıysa burada düzelir
-        if acc.get("key"):
+        if key:
             try:
-                games = account.owned(acc["steamid"], account.unseal(acc["key"]))
+                games = account.owned(acc["steamid"], account.unseal(key))
                 own = [g["appid"] for g in games]
             except Exception as e:      # anahtar adreste gittiği için hata metni gösterilmez
                 problem = "Steam anahtarı kabul etmedi." if getattr(e, "code", 0) in (401, 403) else "Kütüphane şu an okunamadı."
         with self.lock:
-            if self.account is not acc:     # eşitleme sürerken çıkış yapıldı
-                return []
+            if self.account is not acc or acc.get("key") != key:
+                return None
             acc.update(name=name, avatar=avatar, wishlist=wish, owned=own, games=games, problem=problem, synced=time.time())
             save("account.json", acc)
         return rows
@@ -402,6 +413,7 @@ class Store:
             self.account = {}
             (DATA / "account.json").unlink(missing_ok=True)
             self.offers.pop(WISHLIST, None)
+            self.errors.pop(WISHLIST, None)
         self.rebuild()
         self.persist()
 
@@ -565,6 +577,7 @@ class Store:
             else:
                 with self.lock:
                     self.offers.pop(HEARTS, None)
+                    self.errors.pop(HEARTS, None)
                 self.rebuild()
             if ids == self.heart_appids():
                 break
@@ -610,7 +623,7 @@ class Store:
         missing = {k for k in keys if not have(k, self.assets.get(k, {}))}
         if missing:
             found = sources.steam_assets(missing)
-            found = {k: a if "img" in a else {**self.assets.get(k, {}), **a} for k, a in found.items()}     # mağazadan kalkan oyunun eski kapağı dursun
+            found = {k: a if "img" in a else {**a, **self.assets.get(k, {}), "at": a["at"]} for k, a in found.items()}     # mağazadan kalkan oyunun eski kapağı dursun
             with self.lock:
                 self.assets = {k: a for k, a in self.assets.items() if a.get("at", 0) >= old - ASSET_KEEP} | found      # çoktandır görünmeyenler atılır
                 save("assets.json", self.assets)
@@ -900,9 +913,11 @@ class Handler(BaseHTTPRequestHandler):
             self.send(500, {"error": str(e)})
 
     def do_POST(self):
-        if not self.local():
-            return self.send(403, {"error": "yasak"})
-        try:
+        try:        # gövde okunmadan yanıt verilirse Windows bağlantıyı koparabiliyor
+            size = self.headers.get("Content-Length", "")
+            self.rfile = io.BytesIO(self.rfile.read(min(int(size), 8 << 20) if size.isdigit() else 0))
+            if not self.local():
+                return self.send(403, {"error": "yasak"})
             return self.post()
         except (ConnectionError, TimeoutError):
             return None

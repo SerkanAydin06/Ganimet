@@ -91,6 +91,7 @@ function card(g) {
   const worth = g.base || g.worth;
   const price = g.soon ? `<span>${startText(g.offers[0])}</span>`
     : g.free ? (worth ? `<s>${money(worth)}</s>` : "")
+    : g.offers[0]?.unpriced ? "<span>Şu an satışta değil</span>"
     : !g.price ? "<strong>Ücretsiz oyun</strong>"
     : `<strong>${money(g.price)}</strong>${g.pct > 0 ? `<s>${money(g.base)}</s>` : ""}`;
   const goal = state.view === "istek" && favOf(g)?.target;
@@ -120,6 +121,7 @@ async function load(reset = true) {
     try {
       const html = await page();
       if (mine === ticket && html !== $("#page").dataset.html) { $("#page").innerHTML = html; $("#page").dataset.html = html; }
+      if (mine === ticket) drawPick();      // öneri, sayfa yeniden çizilse de dursun
     } catch {
       if (mine !== ticket) return;
       lastUpdate = null; $("#page").dataset.html = "";
@@ -225,6 +227,7 @@ function drawStores(counts) {
 }
 function drawControls() {
   $$("[data-drop=pct], [data-drop=max]").forEach(b => b.closest(".drop").hidden = state.view === "ucretsiz");
+  $$("#sort [value=indirim], #sort [value=ucuz]").forEach(o => o.hidden = state.view === "ucretsiz");
   $$("[data-view]").forEach(b => b.setAttribute("aria-pressed", b.dataset.view === state.view));
   $$("[data-cur]").forEach(b => b.setAttribute("aria-pressed", b.dataset.cur === cur));
   $$("[data-filter]").forEach(box => $$("button", box).forEach(b =>
@@ -302,7 +305,7 @@ function detail(id) {
       o.region === "US" && "ABD fiyatı"].filter(Boolean).join(" · ");
     return `<li><div><b>${esc(o.store)}</b>${info ? `<small>${info}</small>` : ""}</div>
       ${o.pct > 0 ? `<span class="tag ${free ? "free" : ""}">${free ? "Bedava" : "%" + o.pct}</span>` : "<span></span>"}
-      <div class="price">${free ? (o.base ? `<s>${money(o.base)}</s>` : "") : `${o.pct > 0 ? `<s>${money(o.base)}</s>` : ""}<strong>${o.price ? money(o.price) : "Ücretsiz"}</strong>`}</div>
+      <div class="price">${free ? (o.base ? `<s>${money(o.base)}</s>` : "") : `${o.pct > 0 ? `<s>${money(o.base)}</s>` : ""}<strong>${o.unpriced ? "Satışta değil" : o.price ? money(o.price) : "Ücretsiz"}</strong>`}</div>
       <a class="cta ${free ? "free" : ""}" ${freeNow(o) && claimable(g) ? `data-ask="${g.id}"` : ""} href="${link(o.url)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(o.store)} sayfasını aç">${g.gift && free ? "Hediyeyi al" : "Mağazaya git"}</a></li>`;
   };
   d.innerHTML = `${X}<div class="dart">${picture(g, g.hero || g.img)}${heart(g)}</div><div class="strip" id="strip"></div><div class="dbody">
@@ -349,7 +352,7 @@ function showShot(i) {
 }
 // Mağaza seçiliyken karttaki fiyat o mağazanındır; geçmiş ve hedef ise bütün mağazaların en ucuzuna bakar.
 function bestPrice(g) {
-  const now = (g.offers || []).filter(o => !(o.start && new Date(o.start) > Date.now()));
+  const now = (g.offers || []).filter(o => !o.unpriced && !(o.start && new Date(o.start) > Date.now()));
   return now.length ? Math.min(...now.map(o => o.price)) : g.price;
 }
 async function showLow(g) {
@@ -473,6 +476,7 @@ function playButtons(g, first = "cta") {
 // ---- Ne oynasam? Önce hiç oynanmamışlar; iyi puanlılar daha sık çıkar, hepsi bitmeden aynısı gelmez.
 const inPool = () => lib.pool.filter(g => !lib.genre || g.genres.includes(lib.genre));
 function choose() {
+  if (!inPool().length) lib.genre = "";
   const pool = inPool();
   let left = pool.filter(g => !lib.seen.has(g.id));
   if (!left.length) { pool.forEach(g => g !== lib.pick && lib.seen.delete(g.id)); left = pool.filter(g => !lib.seen.has(g.id)); }
@@ -529,7 +533,10 @@ async function libraryPage() {
 }
 function setView(v) {
   if ((v === "kutuphane") !== (state.view === "kutuphane")) { state.q = $("#q").value = ""; }      // kütüphane araması mağazalara taşınmasın
-  if (v === "ucretsiz") { state.pct = state.max = ""; }       // fiyat ve indirim burada anlamsız, düğmeleri de görünmez
+  if (v === "ucretsiz") {       // fiyat ve indirim burada anlamsız, seçenekleri de görünmez
+    state.pct = state.max = "";
+    if (["indirim", "ucuz"].includes(state.sort)) state.sort = $("#sort").value = "onerilen";
+  }
   state.view = v; lib.max = 240;
   $("#q").placeholder = v === "kutuphane" ? "Kütüphanende ara" : "Bütün mağazalarda oyun ara";
 }
@@ -735,8 +742,9 @@ function accountDialog(note = "") {
   if (!d.open) d.showModal();
 }
 async function accountAction(path, body) {
-  const r = await fetch("/api/account/" + path, { method: "POST", body });
-  const j = await r.json();
+  let r, j;
+  try { r = await fetch("/api/account/" + path, { method: "POST", body }); j = await r.json(); }
+  catch { return accountDialog("Ganimet yanıt vermedi. Yeniden dene."); }
   if (!r.ok) return accountDialog(j.error);
   $("#acc").close();
   if (path === "logout") { state.hideowned = $("#hideowned").checked = false; }
@@ -772,8 +780,8 @@ document.addEventListener("click", e => {
       firstPage = "";       // kalp durumu değişti, liste yeniden çizilebilsin
       if (state.view === "istek") load();
       poll();
-    }).catch(() => {});
-  } else if (d.unfav) sendHearts("remove", [{ id: d.unfav, title: "", appid: favs[d.unfav]?.appid }]).then(() => { load(); poll(); }).catch(() => {});
+    }).catch(() => snack("Kaydedilemedi. Yeniden dene."));
+  } else if (d.unfav) sendHearts("remove", [{ id: d.unfav, title: "", appid: favs[d.unfav]?.appid }]).then(() => { load(); poll(); }).catch(() => snack("Kaydedilemedi. Yeniden dene."));
   else if (d.shot) showShot(+d.shot);
   else if ("save" in d) saveLists();
   else if ("restore" in d) $("#restoreFile").click();

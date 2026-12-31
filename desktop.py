@@ -20,6 +20,7 @@ ICON = app.ROOT / "icon.ico"
 UPDATE_EVERY = 3600
 OPENING = 90            # pencere açılalı bu kadar saniye geçmediyse güncelleme sormadan kurulur
 RECHECK = 600           # pencere yeniden gösterilince bu kadar eski denetim tazelenir
+UPDATING = threading.Lock()     # düğme ile kendiliğinden kurulum aynı ana denk gelirse ikincisi boş yere hata yazmasın
 CAPTION = {"dark": (0x11141F, 0xF4F2EC), "light": (0xECEEF3, 0x171B29)}
 
 
@@ -157,17 +158,18 @@ class Desktop:
             app.toast("Ganimet güncellendi", f"Artık {app.VERSION} sürümünü kullanıyorsun.")
 
     def update(self):
-        if self.quitting:
-            return
-        try:
-            if not update.staged():
-                raise OSError("inen dosyalar bulunamadı")
-            update.begin(hidden=not self.visible)
-        except OSError as e:        # virüs koruması dosyayı silmiş olabilir; pencere "kuruluyor" yazısında kalmasın
-            print("Güncelleme başlatılamadı:", e, file=sys.stderr)
-            app.UPDATE.update(ready=None, state="error")
-            return
-        self.quit()
+        with UPDATING:
+            if self.quitting:
+                return
+            try:
+                if not update.staged():
+                    raise OSError("inen dosyalar bulunamadı")
+                update.begin(hidden=not self.visible)
+            except OSError as e:        # virüs koruması dosyayı silmiş olabilir; pencere "kuruluyor" yazısında kalmasın
+                print("Güncelleme başlatılamadı:", e, file=sys.stderr)
+                app.UPDATE.update(ready=None, state="error")
+                return
+            self.quit()
 
     def show(self):
         if not self.visible:
