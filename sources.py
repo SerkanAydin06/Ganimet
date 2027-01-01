@@ -14,6 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Ganimet/1.0"
+UA_CHEAPSHARK = "GameDealsTracker/1.0 (desktop and web price list)"      # tarayıcıya benzeyen adı geri çeviriyor, programın kendini tanıtmasını istiyor
 
 STEAM_PARTS = 5           # dilim sayısı
 STEAM_SLICE = 20          # dilim başına sayfa, sayfa başına 100 oyun
@@ -45,7 +46,7 @@ GOG_GENRES = {
 def fetch(url, retries=2):
     for attempt in range(retries + 1):
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": UA})
+            req = urllib.request.Request(url, headers={"User-Agent": UA_CHEAPSHARK if url.startswith("https://www.cheapshark.com/") else UA})
             with urllib.request.urlopen(req, timeout=25) as r:
                 return json.loads(r.read().decode("utf-8", "replace"))
         except urllib.error.HTTPError as e:

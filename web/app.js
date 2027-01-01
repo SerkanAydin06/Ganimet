@@ -4,6 +4,8 @@ const link = u => /^https:\/\//.test(u) ? esc(u) : "#";
 const nf = new Intl.NumberFormat("tr-TR");
 const HEART = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16.5S3.5 12.7 3.5 8.2A3.6 3.6 0 0 1 10 6a3.6 3.6 0 0 1 6.5 2.2c0 4.500-6.500 8.300-6.500 8.300z"/></svg>';
 
+const phone = !!window.MOBILE;       // telefon sürümü: bildirim, hesap ve kütüphane yok, veri mobil/veri.js'ten gelir
+const UNREACHABLE = phone ? ["Fiyatlar indirilemedi", "İnternet bağlantını kontrol et. Bağlanınca liste kendiliğinden gelir."] : ["Uygulamaya ulaşılamıyor", "Ganimet kapanmış olabilir. Yeniden açmayı dene."];
 const PAGE = 60;      // 2, 3, 4, 5 ve 6 sütuna tam bölünür
 const state = { view: "hepsi", stores: new Set(), pct: "", max: "", rating: "", genre: "", tr: "", dlc: false, hideowned: false, sort: "onerilen", q: "" };
 let claims = {}, settings = null;           // "Aldım" denen oyunlar ve ayarlar da sunucuda
@@ -97,7 +99,7 @@ function card(g) {
   const goal = state.view === "istek" && favOf(g)?.target;
   return `<article class="card"><div class="art">${picture(g, g.img)}${g.owned ? '<span class="mine">Kütüphanende</span>' : g.wish && state.view !== "istek" ? '<span class="mine">İstek listende</span>' : ""}</div>${heart(g)}
     <div class="info"><h3><button data-open="${g.id}" title="${esc(g.title)}">${esc(g.title)}</button></h3>
-    <p class="meta">${[goal && `<b class="goal">Hedef ${money(goal)}</b>`, ratingHtml(g), esc(where)].filter(Boolean).join(" · ")}</p>
+    <p class="meta">${[goal && `<b class="goal">${phone && !g.soon && bestPrice(g) <= goal ? "Hedefe indi" : "Hedef " + money(goal)}</b>`, ratingHtml(g), esc(where)].filter(Boolean).join(" · ")}</p>
     <div class="price">${tag(g)}${price}${g.free && claimable(g) ? `<button class="got" data-claim="${g.id}" aria-label="${esc(g.title)}: aldım, listeden kaldır">Aldım</button>` : ""}</div></div></article>`;
 }
 
@@ -125,7 +127,7 @@ async function load(reset = true) {
     } catch {
       if (mine !== ticket) return;
       lastUpdate = null; $("#page").dataset.html = "";
-      $("#page").innerHTML = '<div class="empty"><h2>Uygulamaya ulaşılamıyor</h2><p>Ganimet kapanmış olabilir. Yeniden açmayı dene.</p></div>';
+      $("#page").innerHTML = `<div class="empty"><h2>${UNREACHABLE[0]}</h2><p>${UNREACHABLE[1]}</p></div>`;
     }
     return;
   }
@@ -160,7 +162,7 @@ async function load(reset = true) {
     if (!reset) return;
     $("#grid").innerHTML = "";
     lastUpdate = null;      // bağlantı gelince liste kendiliğinden dolsun
-    message("Uygulamaya ulaşılamıyor", "Ganimet kapanmış olabilir. Yeniden açmayı dene.");
+    message(...UNREACHABLE);
   }
 }
 function fill() {
@@ -179,12 +181,13 @@ function drawEmpty(r) {
   const waiting = state.view === "istek" && !filtered() && r.total <= PAGE
     ? Object.entries(favs).filter(([id, f]) => !r.games.some(g => g.id === id || f.appid && g.appid === f.appid)) : [];
   if (waiting.length) {     // hiçbir listede fiyatı bulunmayanlar
-    message("Takipte, şu an indirimi yok", "Biri indirime girince ya da bedava olunca bildirim gelir.");
+    message("Takipte, şu an indirimi yok", `Biri indirime girince ya da bedava olunca ${phone ? "burada fiyatıyla görünür" : "bildirim gelir"}.`);
     $("#empty").insertAdjacentHTML("beforeend", `<div class="waiting">${waiting.map(([id, f]) =>
       `<button class="ghost" data-unfav="${id}" aria-label="${esc(f.title)}: listeden çıkar">${esc(f.title)} <span aria-hidden="true">×</span></button>`).join("")}</div>`);
   } else if (state.view === "istek" && !r.total && !filtered()) {
     const a = status?.account;
-    if (!a) {
+    if (phone) message("İstek listen boş", "Bir oyunun kapağındaki kalbe bas. Hangi mağazada olursa olsun indirime girince burada görürsün.");
+    else if (!a) {
       $("#empty").innerHTML = '<h2>İstek listen boş</h2><p>Bir oyunun kapağındaki kalbe bas. Hangi mağazada olursa olsun indirime girince ya da bedava olunca bildirim gelir.</p><p>Steam’deki istek listeni de buraya ekleyebilirsin.</p><p style="margin-top:20px"><a class="cta" href="/auth/steam">Steam ile giriş yap</a></p>';
       $("#empty").hidden = false;
     } else if (!a.synced || status.busy.includes("İstek listesi")) message("İstek listen okunuyor", "Birkaç saniye içinde burada olacak.");
@@ -193,7 +196,7 @@ function drawEmpty(r) {
   } else if (!r.total) {
     if (status?.busy.length && !filtered()) message("Mağazalar taranıyor", "İlk tarama bir iki dakika sürer. Oyunlar geldikçe burada görünecek.");
     else if (state.view === "ucretsiz" && !filtered() && !state.hideowned) message("Liste hazırlanıyor", "Ücretsiz oyunlar birkaç dakika içinde burada olacak.");
-    else if (state.view === "bedava" && !filtered() && !state.hideowned && status?.claims) message("Hepsini aldın", "Yeni bir bedava oyun çıkınca bildirim gelir.");
+    else if (state.view === "bedava" && !filtered() && !state.hideowned && status?.claims) message("Hepsini aldın", phone ? "Yeni bir bedava oyun çıkınca burada görünür." : "Yeni bir bedava oyun çıkınca bildirim gelir.");
     else if (state.hideowned && !filtered()) message("Hepsi zaten sende var", "Sahip olduklarını da görmek için Göster menüsündeki seçeneği kapat.");
     else if (state.view === "bedava" && state.stores.size === 1 && !(state.pct || state.max || state.rating || state.genre || state.tr || state.q)) message(`${[...state.stores][0]} şu an bedava oyun vermiyor`, "Yeni bir bedava oyun çıkınca burada görünür.");
     else message("Bu aramaya uyan fırsat yok", state.q ? "İndirimde olmayan sonuçlar aşağıda listelenir." : "Filtreleri gevşetmeyi dene.");
@@ -203,6 +206,14 @@ const filtered = () => !!(state.stores.size || state.pct || state.max || state.r
 
 async function live(mine) {
   const box = $("#live");
+  if (phone) {      // mağazalar telefondaki sayfaya yanıt vermiyor; kendi aramaları açılır
+    const q = encodeURIComponent(state.q);
+    $("h2", box).textContent = `“${state.q}” mağazalarda ara`;
+    $(".grid", box).innerHTML = [["Steam", "https://store.steampowered.com/search/?term=" + q], ["Epic Games", "https://store.epicgames.com/tr/browse?q=" + q], ["GOG", "https://www.gog.com/en/games?query=" + q]]
+      .map(([n, u]) => `<a class="ghost" href="${link(u)}" target="_blank" rel="noopener noreferrer">${n}</a>`).join("");
+    box.hidden = false;
+    return;
+  }
   $("h2", box).textContent = "Bütün mağazalarda aranıyor…";
   $(".grid", box).innerHTML = "";
   box.hidden = false;
@@ -312,7 +323,7 @@ function detail(id) {
     <h2 id="dTitle">${esc(g.title)}</h2><div class="facts">${facts.map(f => `<span>${f}</span>`).join("")}</div>
     <p class="desc" id="desc" ${g.desc && g.desc !== g.title ? "" : "hidden"}>${esc(g.desc)}</p>
     ${g.offers.length ? `<ul class="offers">${g.offers.map(row).join("")}</ul>` : ""}
-    ${claimable(g) || !bestPrice(g) ? "" : '<div class="track"><p id="low" aria-live="polite">Fiyat geçmişine bakılıyor…</p><div id="target"></div></div>'}
+    ${claimable(g) || !bestPrice(g) ? "" : '<div class="track">' + (phone ? "" : '<p id="low" aria-live="polite">Fiyat geçmişine bakılıyor…</p>') + '<div id="target"></div></div>'}
     ${g.offers.some(o => o.region === "US") ? '<p class="note">ABD fiyatı yazan mağazalarda Türkiye fiyatı farklı olabilir. Ödemeden önce mağaza sayfasında kontrol et.</p>' : ""}
     ${cur === "TRY" ? '<p class="note">TL tutarları güncel kurla hesaplanır, vergi ve kart masrafı dahil değildir.</p>' : ""}
     <div class="row">${g.lib ? playButtons(g) : ""}${claimable(g) ? `<button class="ghost" data-claim="${g.id}">Aldım, listeden kaldır</button>` : ""}</div></div>`;
@@ -326,7 +337,7 @@ let media = [];
 async function showMedia(g) {
   media = [];
   let m = null;
-  try { m = (await api("/api/media?" + new URLSearchParams({ title: g.title, appid: g.appid || "" }))).media; } catch { /* görüntüsüz de açılır */ }
+  try { m = (await api("/api/media?" + new URLSearchParams({ title: g.title, appid: g.appid || "", id: g.id }))).media; } catch { /* görüntüsüz de açılır */ }
   const box = $("#strip");
   if (open !== g.id || !box) return;
   if (m) media = [...(m.video ? [{ ...m.video, url: m.url, thumb: m.video.poster }] : []), ...m.shots];
@@ -374,15 +385,15 @@ function drawTarget(note = "") {
   const box = $("#target"), g = known.get(open);
   if (!box || !g) return;
   const goal = favOf(g)?.target;
-  note ||= goal ? bestPrice(g) <= goal ? "Şu an zaten bu fiyatın altında. Daha da düşerse haber veririz." : `Fiyat ${money(goal)} ya da altına inince bildirim gelir.` : "";
+  note ||= goal ? bestPrice(g) <= goal ? phone ? "Şu an zaten bu fiyatın altında." : "Şu an zaten bu fiyatın altında. Daha da düşerse haber veririz." : `Fiyat ${money(goal)} ya da altına inince ${phone ? "istek listende işaretlenir" : "bildirim gelir"}.` : "";
   box.innerHTML = `<form id="targetForm"><label for="goal">Hedef fiyat (${unit() === 1 ? "$" : "TL"})</label>
     <div class="field"><input id="goal" inputmode="decimal" autocomplete="off" placeholder="Örneğin ${unit() === 1 ? "5" : nf.format(Math.round(5 * rate))}" value="${goal ? String(unit() === 1 ? goal : Math.round(goal * rate)).replace(".", ",") : ""}">
-    <button class="ghost">${goal ? "Değiştir" : "Haber ver"}</button>${goal ? '<button type="button" class="ghost" data-notarget>Kaldır</button>' : ""}</div></form>${note ? `<p class="note" role="status">${esc(note)}</p>` : ""}`;
+    <button class="ghost">${goal ? "Değiştir" : phone ? "Kaydet" : "Haber ver"}</button>${goal ? '<button type="button" class="ghost" data-notarget>Kaldır</button>' : ""}</div></form>${note ? `<p class="note" role="status">${esc(note)}</p>` : ""}`;
 }
 function saveTarget(target) {
   const g = known.get(open);
   return sendHearts("target", [{ id: g.id, title: g.title, appid: g.appid, target }]).then(() => {
-    drawTarget(target ? "" : "Hedef kaldırıldı. Oyun istek listende, her indirimde haber veririz.");
+    drawTarget(target ? "" : "Hedef kaldırıldı. Oyun istek listende" + (phone ? "." : ", her indirimde haber veririz."));
     $$("[data-fav]").forEach(b => b.setAttribute("aria-pressed", isFav(known.get(b.dataset.fav))));
     firstPage = "";
     if (state.view === "istek") load();
@@ -428,7 +439,7 @@ async function calendarPage() {
   if (!all.length) return `<div class="empty"><h2>${status?.claims ? "Hepsini aldın" : "Şu an bedava oyun yok"}</h2><p>Yeni bir bedava oyun çıkınca burada görünür.</p></div>`;
   return `<div class="top"><div><h1>Bedava oyun takvimi</h1>
       <p>${[ending && `<b>Bugün ${ending} oyunun süresi doluyor.</b>`, coming ? `${coming} oyun yakında bedava olacak.` : "Yakında bedava olacağı duyurulmuş oyun yok."].filter(Boolean).join(" ")}</p></div>
-      <button class="ghost" data-settings>Hatırlatma: ${REMIND[settings.remind].toLowerCase()}</button></div>
+      ${phone ? "" : `<button class="ghost" data-settings>Hatırlatma: ${REMIND[settings.remind].toLowerCase()}</button>`}</div>
     <div class="chips cals"><button data-cal="" aria-pressed="${!calStore}">Bütün mağazalar</button>${Object.entries(stores).sort((a, b) => b[1] - a[1]).map(([s, n]) => `<button data-cal="${esc(s)}" aria-pressed="${s === calStore}">${esc(s)} <small>${n}</small></button>`).join("")}</div>
     ${dated.length ? `<div class="cal" style="--days:${days};--now:${at(Date.now()).toFixed(1)}%"><div class="days" aria-hidden="true"><span></span><div>${head}</div><span></span></div><ol>${dated.map(row).join("")}</ol></div>` : ""}
     ${undated.length ? `<h2 class="sub">Bitiş tarihi açıklanmayanlar</h2><p class="note">Her an bitebilir, istiyorsan bekletme.</p><div class="grid">${undated.map(card).join("")}</div>` : ""}`;
@@ -458,7 +469,7 @@ async function giftsPage() {
 }
 
 // ---------------------------------------------------------------- kütüphanem
-const ROMAN = { ii: "2", iii: "3", iv: "4", v: "5", vi: "6", vii: "7", viii: "8", ix: "9" };
+const ROMAN = { __proto__: null, ii: "2", iii: "3", iv: "4", v: "5", vi: "6", vii: "7", viii: "8", ix: "9" };
 const lib = { store: "", sort: "ad", max: 240, pool: [], pick: null, genre: "", seen: new Set() };
 const played = m => m >= 60 ? `${nf.format(Math.round(m / 60))} saat oynadın` : m ? `${m} dakika oynadın` : "Henüz oynamadın";
 const fold = s => s.toLocaleLowerCase("tr").normalize("NFKD").replace(/[^\p{L}\p{N}]/gu, "").replace(/ı/g, "i");
@@ -612,6 +623,7 @@ const loadSettings = async () => settings = await api("/api/settings");
 async function settingsDialog() {
   const d = $("#set");
   try { await loadSettings(); } catch { return snack("Ayarlar açılamadı. Yeniden dene."); }
+  if (phone) return phoneMenu();        // mobil/mobil.js
   const check = (key, title, text) => `<label class="opt"><span><b>${title}</b>${text ? `<small>${text}</small>` : ""}</span><input type="checkbox" role="switch" data-set="${key}" ${settings[key] ? "checked" : ""}></label>`;
   d.innerHTML = `${X}<div class="dbody"><h2 id="sTitle">Ayarlar</h2>
     <h3>Bildirimler</h3>
@@ -640,7 +652,7 @@ async function saveLists() {
       Object.assign(document.createElement("a"), { href: url, download: "Ganimet-listelerim.json" }).click();
       setTimeout(() => URL.revokeObjectURL(url), 5000);
     }
-    note.textContent = "Kaydedildi. Yeni bilgisayarda Ayarlar’dan bu dosyayı yükle.";
+    note.textContent = phone ? "Kaydedildi. Öbür cihazda Ganimet’i açıp bu dosyayı yükle." : "Kaydedildi. Yeni bilgisayarda Ayarlar’dan bu dosyayı yükle.";
   } catch { note.textContent = "Dosya kaydedilemedi. Başka bir klasör dene."; }
 }
 async function restoreLists(file) {

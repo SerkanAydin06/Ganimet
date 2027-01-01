@@ -1,0 +1,54 @@
+name: Mobil
+
+# Saatte bir mağazaları tarar ve telefon sürümünü GitHub Pages'e koyar.
+on:
+  schedule:
+    - cron: "7 * * * *"
+  push:
+    branches: [main]
+    paths: ["mobil.py", "mobil/**", "web/**", "sources.py", ".github/workflows/mobil.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: mobil
+
+jobs:
+  yayinla:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    environment:
+      name: github-pages
+      url: ${{ steps.sayfa.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - uses: actions/cache/restore@v4
+        with:
+          path: data
+          key: mobil-${{ github.run_id }}
+          restore-keys: mobil-
+      - run: python -X utf8 mobil.py sayfa --dakika 45
+      - uses: actions/cache/save@v4
+        with:
+          path: data
+          key: mobil-${{ github.run_id }}-${{ github.run_attempt }}
+      # Depoda Pages açılmamışsa hata verme; fiyatlar hazır beklesin.
+      - id: pages
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "acik=$(gh api repos/$GITHUB_REPOSITORY --jq .has_pages)" | tee -a "$GITHUB_OUTPUT"
+      - if: steps.pages.outputs.acik == 'true'
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: sayfa
+      - id: sayfa
+        if: steps.pages.outputs.acik == 'true'
+        uses: actions/deploy-pages@v4

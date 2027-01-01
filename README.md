@@ -34,11 +34,22 @@ Uygulama yeni sürümleri saatte bir denetler, kendisi indirir; açılışta ya 
 
 Başka bilgisayara geçerken Ayarlar'daki **Dosyaya kaydet** ile istek listeni ve aldıklarını taşıyabilirsin. Kaldırmak için Windows Ayarları > Uygulamalar > Yüklü uygulamalar listesinden Ganimet'i seç.
 
+## Telefonda
+
+[**serkanaydin06.github.io/Ganimet**](https://serkanaydin06.github.io/Ganimet/) adresini telefonda ya da tablette aç. Ana ekrana eklersen kendi simgesiyle, tam ekran çalışır.
+
+- **Android (Chrome):** menüden “Ana ekrana ekle” ya da “Uygulamayı yükle”
+- **iPhone ve iPad (Safari):** Paylaş düğmesi, sonra “Ana Ekrana Ekle”
+
+Fiyatları GitHub saatte bir tarar, bilgisayarının açık olması gerekmez. İstek listen, hedef fiyatların ve aldıkların yalnızca telefonunda durur. Bilgisayardaki Ganimet'te Ayarlar'dan kaydettiğin dosyayı telefondaki Menü'den yükleyebilirsin. Telefonda bildirim, hesap bağlama, kütüphane ve fiyat geçmişi yoktur.
+
 ## Geliştirme
 
 **Paketleme:** `paketle.bat`, uygulamayı ve kurulum dosyasını `dist` klasörüne üretir. Yayınlamak için `app.py` içindeki `VERSION` değerini artırıp aynı numarayla etiket gönder (`v1.2.3`); GitHub Actions testleri çalıştırır, paketin açıldığını denetler ve yayınlar.
 
 **Testler:** `python -X utf8 tests/calistir.py`
+
+**Telefon sürümü:** `python -X utf8 mobil.py sayfa` eldeki verilerle sayfayı `sayfa` klasörüne üretir, `--dakika 45` eklenirse önce mağazaları tarar. Yayını `.github/workflows/mobil.yml` yapar; depoda Settings > Pages > Source alanında "GitHub Actions" seçili olmalıdır.
 
 **Paketlemeden, tarayıcıda:** [Python 3](https://www.python.org/downloads/) kuruluysa `baslat.bat` dosyasına çift tıkla. Sayfa `http://127.0.0.1:8787` adresinde açılır. Kapatmak için `durdur.bat` dosyasını çalıştır.
 
@@ -74,4 +85,6 @@ Bu proje adı geçen mağazalarla bağlantılı değildir.
 | `library.py` | Bilgisayardaki Steam ve Epic kayıtları |
 | `opener.py` | Mağaza sayfalarını kendi uygulamasında açar |
 | `web/` | Arayüz |
+| `mobil.py` | Telefon sürümünü üretir |
+| `mobil/` | Telefon sürümüne özgü arayüz dosyaları |
 | `tests/` | Testler; internete çıkmaz, kullanıcı verisine dokunmaz |
